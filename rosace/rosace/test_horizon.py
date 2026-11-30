@@ -8,7 +8,9 @@ import pytest
 from rosace.horizon import (
     HorizonFileError,
     horizon_altitude_deg,
+    horizon_name,
     load_horizon,
+    write_horizon,
 )
 
 # The real KStars export of the St-Pancrasse site (closes on its own first
@@ -189,3 +191,32 @@ class TestHorizonAltitudeDeg:
         points = load_horizon(_write(tmp_path, "0 15\n120 15\n240 15\n"))
         for az in (0.0, 37.0, 119.9, 200.0, 359.9):
             assert horizon_altitude_deg(points, az) == pytest.approx(15.0)
+
+
+class TestWriteHorizon:
+
+    POINTS = [(350.0, 46.04), (10.0, 38.0), (12.5, 20.0)]
+
+    def test_read_back(self, tmp_path):
+        path = tmp_path / "sub" / "h.txt"
+        write_horizon(path, "Horizon Test", self.POINTS, ["made by a test"], {10.0: "checked"})
+
+        assert load_horizon(path) == [(10.0, 38.0), (12.5, 20.0), (350.0, 46.0)]
+        assert horizon_name(path) == "Horizon Test"
+        assert "# 10: checked\n10 38\n" in path.read_text()
+        assert list(path.parent.iterdir()) == [path]
+
+    def test_bad_profile_leaves_the_file_as_it_was(self, tmp_path):
+        path = tmp_path / "h.txt"
+        path.write_text(REAL_PROFILE)
+
+        with pytest.raises(HorizonFileError):
+            write_horizon(path, "Horizon", [(10.0, 20.0)])
+
+        assert path.read_text() == REAL_PROFILE
+        assert list(tmp_path.iterdir()) == [path]
+
+    def test_name_of_a_profile_without_one(self, tmp_path):
+        path = tmp_path / "h.txt"
+        path.write_text("# comment\n10 20\n20 30\n")
+        assert horizon_name(path) == "Horizon"

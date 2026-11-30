@@ -226,8 +226,34 @@ class TestConnectSessionHardware:
 
         monkeypatch.setattr(hc, "_connect_device_sync", slow_connect)
 
-        with pytest.raises(RuntimeError, match="mount"):
+        with pytest.raises(RuntimeError, match=r"device 'mount': no answer within 0\.2 s "
+                                               r"\(INDI server localhost:7624\)"):
             await hc.connect_session_hardware()
+
+    async def test_phd2_timeout_is_reported(self, monkeypatch, short_timeout):
+        monkeypatch.setattr(hc, "_load_hardware_config", lambda: {
+            "INDI_drivers": {},
+            "PHD2_config": {"host": "127.0.0.1", "port": 4400, "settle": {}},
+        })
+
+        async def silent(**kwargs):
+            await asyncio.sleep(5)
+        client = MagicMock()
+        client.connect = silent
+        client.disconnect = AsyncMock()
+        monkeypatch.setattr(hc, "Phd2Client", MagicMock(return_value=client))
+
+        with pytest.raises(RuntimeError, match=r"PHD2: no answer within 0\.2 s \(127\.0\.0\.1:4400\)"):
+            await hc.connect_session_hardware()
+
+    @pytest.mark.parametrize("error, text", [
+        (asyncio.TimeoutError(), "no answer within 5 s (here)"),
+        (TimeoutError("device said so"), "device said so"),
+        (ValueError(), "ValueError"),
+        (RuntimeError("boom"), "boom"),
+    ])
+    def test_failure_text_is_never_empty(self, error, text):
+        assert hc._failure_text(error, 5, "here") == text
 
     async def test_devices_are_connected_one_at_a_time(self, monkeypatch, short_timeout):
         """Several devices can share the same IndiClient singleton (same
@@ -427,3 +453,38 @@ class TestRealHardwareYamlFiles:
         conf/ layout change) and every test above trivially passing on an
         empty parametrize list."""
         assert _HARDWARE_YAML_FILES
+
+
+class TestConnectDevices:
+
+    @pytest.fixture
+    def profile(self, monkeypatch, short_timeout):
+        monkeypatch.setattr(hc, "_load_hardware_config", lambda: {
+            "INDI_drivers": {"mount": MOUNT_DRIVER, "focuser": FOCUSER_DRIVER}, "PHD2_config": {}})
+        self.devices = {}
+
+        def connect(cfg, timeout):
+            if cfg["role"] == "focuser" and self.focuser_fails:
+                raise RuntimeError("no focuser")
+            device = self.devices[cfg["role"]] = MagicMock()
+            return device, False
+        self.focuser_fails = False
+        monkeypatch.setattr(hc, "_connect_device_sync", connect)
+
+    async def test_connects_the_named_devices_only(self, profile, no_real_client_reset):
+        adapters, params, connected_here = await hc.connect_devices(["mount"], "TEST")
+
+        assert list(adapters) == ["mount"] and connected_here == {"mount"}
+        assert list(self.devices) == ["mount"]
+        assert no_real_client_reset == ["reset"]
+
+    async def test_undeclared_device(self, profile):
+        with pytest.raises(RuntimeError, match="not declared in the hardware profile: spectroscope"):
+            await hc.connect_devices(["mount", "spectroscope"], "TEST")
+        assert self.devices == {}
+
+    async def test_failure_disconnects_the_others(self, profile):
+        self.focuser_fails = True
+        with pytest.raises(RuntimeError, match="no focuser"):
+            await hc.connect_devices(["mount", "focuser"], "TEST")
+        self.devices["mount"].disconnect.assert_called_once()

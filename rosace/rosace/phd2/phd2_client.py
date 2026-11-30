@@ -84,11 +84,12 @@ class Phd2Client:
 
     # ── Connection lifecycle ─────────────────────────────────────────
 
-    async def connect(self, profile_name: str | None = None) -> None:
+    async def connect(self, profile_name: str | None = None, engage_equipment: bool = True) -> None:
         """Opens the TCP connection, starts the background reader, then (if
         profile_name is given) loads that PHD2 profile and engages PHD2's
         own equipment (set_connected(True)) — the client is fully ready to
-        guide by the time this returns."""
+        guide by the time this returns. engage_equipment=False only opens the
+        connection, to read PHD2's state without changing anything in it."""
         self._reader, self._writer = await asyncio.open_connection(self._host, self._port)
         self._connected = True
         self._read_task = asyncio.create_task(self._read_loop())
@@ -103,7 +104,8 @@ class Phd2Client:
                 )
             await self._call("set_profile", [match["id"]])
 
-        await self.set_connected(True)
+        if engage_equipment:
+            await self.set_connected(True)
 
     async def disconnect(self) -> None:
         self._connected = False

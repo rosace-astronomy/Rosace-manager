@@ -38,7 +38,7 @@ SUBPLUGIN_FAMILIES = ("sequencer", "reduction", "sharing")
 
 # The tool options: they run, then exit, and never start the server.
 _TOOL_OPTIONS = ("check_config", "init_config", "create_admin", "list_subplugins", "list_programs",
-                 "purge_simulated", "purge_failed", "purge_demo", "build_validation_data")
+                 "purge_simulated", "purge_failed", "purge_demo", "build_validation_data", "horizon")
 _APPLY_OPTIONS = ("purge_simulated", "purge_failed", "purge_demo", "build_validation_data")
 
 _DESCRIPTION = """Start the Rosace server, or run one of the tool options below.
@@ -82,6 +82,17 @@ def _port(text: str) -> int:
     if not text.isdigit() or not 1 <= int(text) <= 65535:
         raise argparse.ArgumentTypeError(f"a number between 1 and 65535, got {text!r}")
     return int(text)
+
+
+def _exposure(text: str) -> float:
+    """A positive number of seconds."""
+    try:
+        value = float(text)
+    except ValueError:
+        value = 0.0
+    if not 0 < value <= 3600:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number of seconds between 0 and 3600")
+    return value
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -196,6 +207,32 @@ def build_parser() -> argparse.ArgumentParser:
              "database; refused while a session runs. Without --apply, only "
              "checks each observation file can be read",
     )
+    exclusive.add_argument(
+        "--horizon", nargs="*", metavar="AZIMUTHS",
+        help="check the local horizon on the sky: point the mount at each point "
+             "of it, take an image with the guiding camera, plate-solve it and "
+             "ask whether the sky is clear there, then write a new horizon file "
+             "(the current one is never changed). AZIMUTHS: degrees (340 345), "
+             "zones (25-75, every 10 degrees; 280-20/5, every 5, through the "
+             "north); none: every point of the starting profile -- today's file "
+             "if there is one, else the configured horizon file, else a blank "
+             "one (see --new). The whole profile is written. Refused while a "
+             "session runs. MOVES THE MOUNT: stay next to it",
+    )
+    tools.add_argument(
+        "--exposure", type=_exposure, metavar="SECONDS",
+        help="with --horizon: exposure time of the images (default: "
+             "subplugin_params.guiding.exposure_seconds)",
+    )
+    tools.add_argument(
+        "--no-solve", action="store_true",
+        help="with --horizon: no plate solve (by day)",
+    )
+    tools.add_argument(
+        "--new", action="store_true",
+        help="with --horizon: start from a blank profile (every 10 degrees, at "
+             "the minimum altitude) instead, written to a file of its own",
+    )
     tools.add_argument(
         "--apply", action="store_true",
         help="with --purge-simulated, --purge-failed, --purge-demo or --build-validation-data: "
@@ -233,7 +270,7 @@ def main(argv: list[str] | None = None) -> None:
 def run_cli(argv: list[str], parser: argparse.ArgumentParser | None = None) -> argparse.Namespace:
     """Parses argv (sys.argv[1:]). A tool option (--check-config, --init-config,
     --create-admin, --list-subplugins, --list-programs, --purge-simulated, --purge-failed, --purge-demo,
-    --build-validation-data) runs and exits the process, as do --help,
+    --build-validation-data, --horizon) runs and exits the process, as do --help,
     --version and a usage error (exit 2); otherwise --demo-mode, --salon-mode
     or a config path set ROSACE_CONFIG where needed (--salon-mode also
     prepares the salon, exit 1 when it cannot), and the parsed options are
@@ -245,6 +282,8 @@ def run_cli(argv: list[str], parser: argparse.ArgumentParser | None = None) -> a
     if args.apply and tool not in _APPLY_OPTIONS:
         parser.error("--apply only goes with --purge-simulated, --purge-failed, --purge-demo "
                      "or --build-validation-data")
+    if tool != "horizon" and (args.exposure is not None or args.no_solve or args.new):
+        parser.error("--exposure, --no-solve and --new only go with --horizon")
     if tool and args.config_path:
         parser.error(f"a config path cannot go with --{tool.replace('_', '-')}"
                      + (" (give it to --check-config itself)" if tool == "check_config" else ""))
@@ -390,6 +429,21 @@ def run_cli(argv: list[str], parser: argparse.ArgumentParser | None = None) -> a
         print(report(purges))
         print("[OK] purged" if apply else "Dry run: nothing deleted (add --apply to delete)")
         sys.exit(0)
+    elif tool == "horizon":
+        from rosace.horizon_check import check_horizon, parse_azimuths
+        try:
+            azimuths = parse_azimuths(args.horizon)
+        except ValueError as error:
+            parser.error(f"--horizon: {error}")
+        code = check_horizon(azimuths, exposure=args.exposure, solve=not args.no_solve,
+                             new=args.new)
+        # A blocked device call (camera or mount not answering) leaves a worker
+        # thread behind, which a normal exit would wait for, up to minutes.
+        sys.stdout.flush()
+        sys.stderr.flush()
+        if code == 3:
+            os._exit(1)
+        sys.exit(code)
     elif args.demo_mode:
         # Pure sugar for ROSACE_CONFIG: resolves the packaged demo config's
         # path (this module sits next to main.py, so its conf/ is the same)

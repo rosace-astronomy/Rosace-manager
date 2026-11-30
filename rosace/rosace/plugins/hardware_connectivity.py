@@ -159,6 +159,14 @@ def _extract_device_params(device_name: str, device_cfg: dict) -> dict:
     return {k: v for k, v in device_cfg.items() if k not in _PLUMBING_KEYS}
 
 
+def _failure_text(error: Exception, timeout: float, where: str) -> str:
+    """What to tell the observer about a failed connection. A timeout carries
+    no text of its own (asyncio's): the delay and the address say it."""
+    if isinstance(error, asyncio.TimeoutError) and not str(error):
+        return f"no answer within {timeout:g} s ({where})"
+    return str(error) or type(error).__name__
+
+
 async def _connect_devices(
     devices: dict[str, dict], timeout: float, tag: str,
 ) -> tuple[dict[str, object], dict[str, dict], list[str], set[str]]:
@@ -185,7 +193,9 @@ async def _connect_devices(
                 timeout=timeout,
             )
         except Exception as e:
-            failures.append(f"device '{device_name}': {e}")
+            client = device_cfg["indi_client"]
+            where = f"INDI server {client.get('indi_host')}:{client.get('indi_port')}"
+            failures.append(f"device '{device_name}': {_failure_text(e, timeout, where)}")
             continue
 
         role = device_cfg.get("role")
@@ -249,7 +259,8 @@ async def _connect_all(tag: str) -> tuple[dict[str, Any], dict[str, dict], list[
             adapters["phd2"] = await phd2_task
             log.info(f"[{tag}] PHD2 connected")
         except Exception as e:
-            failures.append(f"PHD2: {e}")
+            phd2_cfg = hw_config["PHD2_config"]
+            failures.append(f"PHD2: {_failure_text(e, timeout, f"{phd2_cfg['host']}:{phd2_cfg['port']}")}")
 
     return adapters, hardware_config, failures, connected_here
 
@@ -268,6 +279,31 @@ async def connect_session_hardware() -> ConnectedHardware:
     if failures:
         raise RuntimeError(f"Hardware connectivity check failed: {'; '.join(failures)}")
     return ConnectedHardware(adapters=adapters, hardware_config=hardware_config)
+
+
+async def connect_devices(names: list[str], tag: str) -> tuple[dict[str, Any], dict[str, dict], set[str]]:
+    """Connects the named devices of the active hardware profile only (not
+    PHD2), with a brand-new INDI client -- for a command-line tool that needs
+    part of the instrument. Returns (adapters by device name, params by device
+    name, names this call connected itself -- the caller disconnects those
+    and leaves the others, connected by another client, as they were).
+    Raises RuntimeError if a device is not declared or does not connect; the
+    devices this call had connected are then disconnected again."""
+    declared = _load_hardware_config().get("INDI_drivers", {})
+    missing = [name for name in names if name not in declared]
+    if missing:
+        raise RuntimeError(f"not declared in the hardware profile: {', '.join(missing)}")
+    await asyncio.to_thread(reset_shared_clients)
+    adapters, params, failures, connected_here = await _connect_devices(
+        {name: declared[name] for name in names}, HARDWARE_CONNECT_TIMEOUT_SECONDS, tag)
+    if failures:
+        for name in connected_here:
+            try:
+                await adapters[name].disconnect()
+            except Exception as e:
+                log.error(f"[{tag}] Failed to disconnect '{name}': {e}")
+        raise RuntimeError("; ".join(failures))
+    return adapters, params, connected_here
 
 
 async def test_hardware(hold_seconds: float = 3.0) -> dict[str, Any]:

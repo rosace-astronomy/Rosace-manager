@@ -9,6 +9,15 @@ are listed, newest first. The reasons behind the changes are in
 
 ### Added
 
+- `rosace --horizon`: checks the local horizon on the sky. The mount points
+  at each point of it (`340 345`, a zone `280-20/5`, or the whole horizon
+  file), an image is taken with the guiding camera, plate-solved
+  (`--no-solve` by day, with `--exposure`) and shown with a cross at the
+  slit; you say whether the sky is clear, higher or lower. The answers go
+  to a new, complete horizon file (the current one corrected and
+  completed; `--new`: from a blank one, every 10° at the minimum
+  altitude), the current one is never changed. It moves the mount: stay
+  next to it. Refused while a session runs.
 - The distance to the Moon, for every program the multi-program selector
   runs: while the Moon is up, a target closer to it than a minimum
   distance × the Moon's illuminated fraction is not observed (half Moon:
@@ -105,6 +114,12 @@ are listed, newest first. The reasons behind the changes are in
 - The terminal where Rosace runs no longer shows a line for every web
   request (`GET /status ...`), nor Rosace's DEBUG lines: only what the
   interface's Journal shows. `rosace.log` still holds the DEBUG lines.
+
+### Fixed
+
+- A device or PHD2 that does not answer in time is now said in full
+  (« no answer within 5 s », with the address tried) when a session
+  starts and by the « Test » button; the message was empty.
 
 ## [0.1.0.0] — 2026-10-25
 

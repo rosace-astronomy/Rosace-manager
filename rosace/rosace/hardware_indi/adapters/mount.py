@@ -62,6 +62,18 @@ class MountAdapter:
         except Exception as e:
             raise DeviceCommandError(f"unpark() failed: {e}") from e
 
+    async def is_parked(self) -> bool:
+        try:
+            return bool(await asyncio.to_thread(lambda: self._indi_mount.is_parked))
+        except Exception as e:
+            raise DeviceCommandError(f"is_parked() failed: {e}") from e
+
+    async def abort(self) -> None:
+        try:
+            await asyncio.to_thread(self._indi_mount.abort_motion)
+        except Exception as e:
+            raise DeviceCommandError(f"abort() failed: {e}") from e
+
     async def sync_to_coordinates(self, ra: float, dec: float) -> None:
         coord = SkyCoord(ra=ra * u.deg, dec=dec * u.deg, frame="icrs")
         try:

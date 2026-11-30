@@ -35,6 +35,15 @@ class Mount(Protocol):
         unchanged)."""
         ...
 
+    async def is_parked(self) -> bool:
+        """Whether the mount is parked (a parked mount ignores slews)."""
+        ...
+
+    async def abort(self) -> None:
+        """Stops any motion in progress at once. May be called while another
+        task is still waiting for slew_to()."""
+        ...
+
     async def sync_to_coordinates(self, ra: float, dec: float) -> None:
         """Tell the mount it is currently pointed at the given J2000
         equatorial coordinates (degrees), without moving it -- recalibrates

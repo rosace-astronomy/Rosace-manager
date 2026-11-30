@@ -162,3 +162,35 @@ class TestMountAdapter:
 
         with pytest.raises(DeviceCommandError, match="indi boom"):
             await adapter.get_home_position(longitude_deg=5.855)
+
+
+class TestParkedAndAbort:
+    @pytest.mark.parametrize("parked", [True, False])
+    async def test_is_parked(self, parked):
+        indi_mount = MagicMock()
+        indi_mount.is_parked = parked
+
+        assert await MountAdapter(indi_mount).is_parked() is parked
+
+    async def test_is_parked_wraps_underlying_error(self):
+        class Broken:
+            @property
+            def is_parked(self):
+                raise RuntimeError("indi boom")
+
+        with pytest.raises(DeviceCommandError, match="indi boom"):
+            await MountAdapter(Broken()).is_parked()
+
+    async def test_abort(self):
+        indi_mount = MagicMock()
+
+        await MountAdapter(indi_mount).abort()
+
+        indi_mount.abort_motion.assert_called_once()
+
+    async def test_abort_wraps_underlying_error(self):
+        indi_mount = MagicMock()
+        indi_mount.abort_motion.side_effect = RuntimeError("indi boom")
+
+        with pytest.raises(DeviceCommandError, match="indi boom"):
+            await MountAdapter(indi_mount).abort()

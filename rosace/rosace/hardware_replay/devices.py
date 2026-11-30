@@ -102,6 +102,9 @@ class ReplayMount(_ReplayDevice):
         east = hour_angle_deg(float(self._coord.ra.deg), SITE_LONGITUDE_DEG) > 0
         return {"PIER_EAST": east, "PIER_WEST": not east}
 
+    def abort_motion(self) -> None:
+        self.logger.debug("Abort ignored (replay)")
+
     def park(self) -> None:
         self.is_parked = True
 

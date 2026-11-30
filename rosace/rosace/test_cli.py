@@ -164,6 +164,13 @@ class TestUsageErrors:
         (["--salon-mode", "2026-10-16", "/some/where/config.yaml"], "--salon-mode cannot go with a config path"),
         (["--salon-mode", "2026-10-16", "--purge-simulated"], "--salon-mode cannot go with --purge-simulated"),
         (["--no-hardware"], "--no-hardware only goes with --salon-mode"),
+        (["--exposure", "5"], "--exposure, --no-solve and --new only go with --horizon"),
+        (["--purge-simulated", "--no-solve"], "--exposure, --no-solve and --new only go with --horizon"),
+        (["--new"], "--exposure, --no-solve and --new only go with --horizon"),
+        (["--horizon", "--exposure", "0"], "not a number of seconds"),
+        (["--horizon", "25-"], "neither an azimuth"),
+        (["--horizon", "--purge-demo"], "not allowed with argument"),
+        (["--horizon", "90", "--demo-mode"], "--demo-mode cannot go with --horizon"),
         (["--demo-mode", "--no-hardware"], "--no-hardware only goes with --salon-mode"),
     ])
     def test_reported_with_exit_code_2(self, argv, message, capsys, monkeypatch):
@@ -390,3 +397,45 @@ class TestPurgeFailedCLI(TestPurgeSimulatedCLI):
 
         assert result.returncode == 1
         assert "[FAIL] a session is running" in result.stdout
+
+
+class TestHorizon:
+
+    @pytest.fixture
+    def calls(self, monkeypatch):
+        import rosace.horizon_check as horizon_check
+        calls = []
+        self.code = 0
+        monkeypatch.setattr(horizon_check, "check_horizon",
+                            lambda azimuths, **options: calls.append((azimuths, options)) or self.code)
+        return calls
+
+    @pytest.mark.parametrize("argv, azimuths, options", [
+        (["--horizon"], [], {"exposure": None, "solve": True, "new": False}),
+        (["--horizon", "340-350/5", "90"], [340, 345, 350, 90], {"exposure": None, "solve": True, "new": False}),
+        (["--horizon", "90", "--exposure", "0.001", "--no-solve"], [90], {"exposure": 0.001, "solve": False, "new": False}),
+        (["--horizon", "90", "--new"], [90], {"exposure": None, "solve": True, "new": True}),
+    ])
+    def test_arguments(self, calls, argv, azimuths, options):
+        with pytest.raises(SystemExit) as exit_info:
+            run_cli(argv)
+
+        assert exit_info.value.code == 0
+        assert calls == [(azimuths, options)]
+
+    def test_failure_exits_1(self, calls):
+        self.code = 1
+        with pytest.raises(SystemExit) as exit_info:
+            run_cli(["--horizon", "90"])
+        assert exit_info.value.code == 1
+
+    def test_a_blocked_device_call_is_not_waited_for(self, calls, monkeypatch):
+        class Exited(Exception):
+            pass
+
+        def leave(code):
+            raise Exited(code)
+        self.code = 3
+        monkeypatch.setattr(os, "_exit", leave)
+        with pytest.raises(Exited, match="1"):
+            run_cli(["--horizon", "90"])

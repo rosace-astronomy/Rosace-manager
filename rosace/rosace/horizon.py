@@ -26,6 +26,7 @@ turns it into its own SchedulerFatalError, so the core never imports a plugin.
 """
 
 import bisect
+import os
 from pathlib import Path
 
 
@@ -149,3 +150,40 @@ def horizon_altitude_deg(points: HorizonPoints, azimuth_deg: float) -> float:
 
     fraction = (azimuth_deg - low_az) / (high_az - low_az)
     return low_alt + (high_alt - low_alt) * fraction
+
+
+def horizon_name(path: Path) -> str:
+    """The profile name of a horizon file (its first line that is neither a
+    comment nor a point), "Horizon" when it has none."""
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if line and not line.startswith("#"):
+            return "Horizon" if _parse_pair(line.split()) is not None else line
+    return "Horizon"
+
+
+def write_horizon(
+    path: Path,
+    name: str,
+    points: HorizonPoints,
+    comments: list[str] | None = None,
+    notes: dict[float, str] | None = None,
+) -> None:
+    """Writes a horizon file load_horizon() reads back: `comments` at the top,
+    the profile name, then the points by increasing azimuth, `notes[azimuth]`
+    as a comment line above its point. Written beside `path`, read back, then
+    moved into place: a bad profile raises HorizonFileError and leaves `path`
+    as it was."""
+    lines = [f"# {comment}" for comment in comments or []] + [name]
+    for azimuth, altitude in sorted(points):
+        if notes and azimuth in notes:
+            lines.append(f"# {azimuth:g}: {notes[azimuth]}")
+        lines.append(f"{azimuth:g} {round(altitude, 1):g}")
+    temporary = path.with_name(path.name + ".tmp")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    try:
+        load_horizon(temporary)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)

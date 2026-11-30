@@ -1,6 +1,6 @@
 # TODO
 
-## Dernière mise à jour : 2026-11-22 20:54
+## Dernière mise à jour : 2026-11-28 8h40
 
 Liste des tâches en attente du projet Rosace. Claude peut ajouter une
 ligne dès qu'une nouvelle idée apparaît en conversation. **Seul
@@ -30,7 +30,7 @@ Claude peut le suggérer, jamais le faire lui-même.
       `pointing_72ed["corrected_guide_image"]`, mais `pointing_72ed`
       enregistre `guide_image` — le repli ne marche jamais (HD 206773,
       nuit du 27) ; puis `--build-validation-data --apply` (2026-10-28)
-      
+
 ## Gros chantiers
 
 - [ ] Passer sur le RC8 sous abri : nouvel instrument, donc nouveau profil
@@ -68,7 +68,6 @@ Claude peut le suggérer, jamais le faire lui-même.
 
 ## Chantiers proposés
 
-
 - [ ] Plus tard : construction automatique de l'image à chaque push
       (Forgejo Actions / GitHub Actions) — télécharger le jeu de rejeu
       demande un jeton tant que le dépôt est privé (2026-10-25)
@@ -83,7 +82,6 @@ Claude peut le suggérer, jamais le faire lui-même.
 - [ ] Supprimer le backend `internal` (`sequencer_backend: internal`,
       `programs/demo.yaml`, les `_internal.py`) : la démo ne s'en sert plus.
       Basculer d'abord ses tests sur le matériel rejoué (2026-10-16)
-
 - [ ] Flux et transparence dans la table `observations` : un résumé par
       observation, calculé par `calculate_flux` et recopié via
       `obs.measurements` — flux médian en ADU/s, dispersion du flux de
@@ -103,11 +101,6 @@ Claude peut le suggérer, jamais le faire lui-même.
 - [ ] Revoir les bibliothèques "fragiles"/peu maintenues du projet — une ou
       deux repérées, probablement liées au chantier ASCOM/Windows (à
       confirmer/préciser lesquelles) (2026-09-20)
-- [ ] Pour le calcul de foc, on peut pondérer la valeur moyenne de fWHM retenue en appliquant un coef de pondération proportionnel à la distance au centre du carré (100% au centre, 30% dans les coins). Pour durcir la valeur retenue.
-- [ ] Une fois le focus en base : l'afficher (GUI ou export) en fonction de
-      la température du focuser, pas seulement de l'heure/date — le focus
-      dépend surtout de la température, un historique chronologique seul
-      ne le montre pas (2026-09-25)
 - [ ] Retraiter une observation ou toute une session (réduction relancée sur
       les fichiers existants) : un point d'entrée API REST, appelé depuis
       le GUI (2026-10-06)
@@ -121,21 +114,23 @@ Claude peut le suggérer, jamais le faire lui-même.
       lire la config au moment de l'usage plutôt qu'à l'import (refonte
       d'une cinquantaine de fichiers). Dans les deux cas, refusé pendant une
       session (2026-10-14)
-- [ ] Largeur de la trace en base : enregistrer la FWHM de la trace au
-      centre du capteur (mesurée par `extract`, ou au même endroit) dans les
-      mesures de chaque observation, à côté du FWHM du guidage et de la
-      température, pour suivre la mise au point dans le temps. Avant cela :
-      refaire la mesure par une nuit claire (trace 25 % plus large la nuit
-      du 13 que la veille, focuser inchangé — focus ou turbulence ?)
-      (2026-10-14)
-- [ ] Focus et température : sur les médianes des 7 nuits du 27/09 au
-      29/10, FWHM du guidage +0,21″/°C (r = +0,78) et largeur de la trace
-      +0,18 px/°C (r = +0,86), focuser fixe ; à l'intérieur d'une nuit le
-      lien est moins net (graphe
+- [ ] Mise au point et température. Constat : sur les médianes des 7 nuits
+      du 27/09 au 29/10, FWHM du guidage +0,21″/°C (r = +0,78) et largeur de
+      la trace +0,18 px/°C (r = +0,86), focuser fixe ; à l'intérieur d'une
+      nuit le lien est moins net (graphe
       `~/Téléchargements/Rosace_focus_temperature_2026-09-27_2026-10-29_v1.0.pdf`).
-      1) Une nuit d'essai : faire varier la position du focuser à
+      1) Mesures en base : enregistrer la FWHM de la trace au centre du
+      capteur (mesurée par `extract`, ou au même endroit) dans les mesures
+      de chaque observation, à côté du FWHM du guidage et de la
+      température ; l'afficher (GUI ou export) en fonction de la
+      température du focuser, pas seulement de la date (2026-09-25,
+      2026-10-14).
+      2) Mesure plus robuste du FWHM du guidage : pondérer la moyenne par la
+      distance au centre de la fenêtre (100 % au centre, 30 % dans les
+      coins).
+      3) Une nuit d'essai : faire varier la position du focuser à
       température à peu près constante, pour séparer focus et turbulence.
-      2) Si le lien se confirme : compensation en température du focuser
+      4) Si le lien se confirme : compensation en température du focuser
       (pas de focuser par °C) (2026-10-30)
 - [ ] Étoile de guidage PHD2 loin de la fente et des bords : le 14 au soir,
       NGC 6543 a échoué parce que PHD2 guidait sur l'objet lui-même, à 5 px
@@ -257,11 +252,12 @@ Claude peut le suggérer, jamais le faire lui-même.
       (`<nom>_<id>/`) restent (1,9 Go laissés par le salon le 2026-11-01).
       Les supprimer avec leur observation (2026-11-01)
 - [ ] Réponse instrumentale et atmosphérique (RI × RA), une fois la RI
-      établie par la campagne dédiée : dans le résumé de chaque
-      observation, un graphe montrant la RI et les trois courbes de RA
-      (Rayleigh, aérosols, ozone), avec la valeur de l'AOD utilisée
-      (2026-11-22)
-- [ ] Mesurer et garder en base l'AOD de chaque A0V observée (τ₅₅₀, α, masse d'air, forme mesurée), une fois la RI établie par la campagne
+      établie par la campagne dédiée :
+      1) dans le résumé de chaque observation, un graphe montrant la RI et
+      les trois courbes de RA (Rayleigh, aérosols, ozone), avec la valeur
+      de l'AOD utilisée ;
+      2) mesurer et garder en base l'AOD de chaque A0V observée (τ₅₅₀, α,
+      masse d'air, forme mesurée) (2026-11-22)
 - [ ] Comprendre la lumière diffuse en fond d'image des flats : hors de la
       bande éclairée par la fente, les poses de flat reçoivent 700 à 1 200 ADU
       au-dessus du bias (5 à 6 % du signal), et sous 3950 Å le flat n'est

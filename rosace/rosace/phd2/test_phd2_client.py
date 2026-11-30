@@ -129,6 +129,11 @@ class TestConnect:
         assert methods == ["set_connected"]
         assert server.received[0]["params"] == [True]
 
+    async def test_connect_without_engaging_the_equipment_sends_nothing(self, server, client):
+        await client.connect(engage_equipment=False)
+
+        assert server.received == []
+
     async def test_connect_resolves_profile_id_and_engages_equipment(self, server, client):
         server.handlers["get_profiles"] = [
             {"id": 1, "name": "Simulators"}, {"id": 2, "name": "Nomade 72ED Alpy"},
