@@ -9,6 +9,27 @@ Claude peut le suggérer, jamais le faire lui-même.
 
 ## Bugs / fiabilité matérielle
 
+- [ ] Premier pointage après le homing jugé terminé en moins d'une seconde
+      (2026-12-02 20:37 UT) : juste après la synchro de `home_sync_am3`,
+      `_wait_for_slew()` a vu « fini » alors que l'AM3 partait vers 10 Lac
+      (41° de la cible) ; les cibles suivantes, envoyées aussitôt, ont
+      chacune annulé le mouvement en cours (6 échecs en 4 s, « Slew
+      aborted » côté pilote). Les pointages suivants ont été normaux. Le même
+      enchaînement avait marché le 27 et le 30/10 ; le code n'a pas changé
+      depuis. Comprendre (état transitoire du pilote après SYNC ? mise à
+      jour Stellarmate/INDI ?) et éviter la réaction en chaîne
+
+- [ ] Correction proposée pour le pointage jugé terminé trop tôt (analyse
+      du 2026-12-03 : le pilote AM3 publie un bref état « non BUSY » juste
+      après le départ du mouvement, sans doute l'état laissé par la SYNC ;
+      première occurrence dans les journaux, pas de mise à jour connue du
+      Stellarmate ni d'INDI) : dans `IndiMount._wait_for_slew()`, ne
+      déclarer l'arrivée que si la monture n'est plus BUSY *et* est à moins
+      de 10′ de la cible ; non BUSY mais loin → continuer d'attendre jusqu'à
+      la limite de 60 s. Supprime aussi la cascade (un pointage n'est plus
+      annulé par le suivant). Test reproduisant la séquence BUSY → bref non
+      BUSY loin → BUSY. À décider : tout de suite ou après quelques nuits
+
 - [ ] Première pose d'une série DARK (science) pas franchement noire (un
       vrai spectre visible), alors que les poses suivantes de la même série
       sont bonnes (constaté 2026-09-19) — probable pose lancée trop tôt
@@ -179,6 +200,18 @@ Claude peut le suggérer, jamais le faire lui-même.
 
 ## Petits items
 
+- [ ] `rosace --horizon` : `view.html` ne s'ouvre pas dans Firefox installé
+      en snap (refuse les dossiers cachés comme `~/.rosace`) ; ouvrir
+      `last.png` avec la visionneuse d'images, ou écrire la page ailleurs
+      (2026-12-02)
+- [ ] Fente mesurée par `slit_xy` à Y ≈ 523,6 px le 2026-12-02 (instrument
+      remonté), défaut `guiding.slit_y` = 529,3 : mettre à jour le défaut
+      après quelques observations
+- [ ] Réduire à nouveau 10 Lac en poses courtes du 2026-12-02 (`f1ed35e2`) :
+      lampes calib/flat inversées par une erreur de branchement, séries
+      mises de côté dans `lampes_inversees/` ; utiliser les séries
+      `CALIB_3x3s_20261202_212023` / `FLAT_5x3s_20261202_212039`
+
 - [ ] Supprimer `~/ROSACE/analyses/` (analyse de la réponse
       instrumentale, 3,5 Go, créé par Claude hors du dépôt) une fois le
       travail sur la RI terminé (2026-10-28)
@@ -221,6 +254,11 @@ Claude peut le suggérer, jamais le faire lui-même.
       utilisateur ne peut pas faire (il faut les données de l'observatoire) ;
       il devrait renvoyer au téléchargement de la release
       `demo-data-2026-10-14` (2026-10-31)
+- [ ] Documentation utilisateur de `rosace --horizon` (page Sphinx en
+      anglais), une fois la commande validée sur le ciel avec la 72ED : à
+      quoi elle sert, précautions (monture, Soleil), préparation, commandes
+      et touches, juger une image, fichier produit et comment l'activer,
+      usage de jour ; liée depuis Module2.rst (2026-11-30)
 
 ## Réduction
 
@@ -258,6 +296,12 @@ Claude peut le suggérer, jamais le faire lui-même.
       de l'AOD utilisée ;
       2) mesurer et garder en base l'AOD de chaque A0V observée (τ₅₅₀, α,
       masse d'air, forme mesurée) (2026-11-22)
+- [ ] Étoiles non Be traitées comme les Be : en fin d'observation, un
+      spectre réduit et un summary PDF pour les autres programmes aussi
+      (`All_stars`, `PN`, `Cataclysmic`…), qui n'ont aujourd'hui que
+      `calculate_flux` et `export_demetra` — frustrant de ne pas voir le
+      résultat. Bételgeuse du 2026-12-04 réduite à la main avec la chaîne
+      Be : tout fonctionne (2026-12-05)
 - [ ] Comprendre la lumière diffuse en fond d'image des flats : hors de la
       bande éclairée par la fente, les poses de flat reçoivent 700 à 1 200 ADU
       au-dessus du bias (5 à 6 % du signal), et sous 3950 Å le flat n'est

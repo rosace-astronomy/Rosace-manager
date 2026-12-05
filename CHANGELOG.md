@@ -97,6 +97,13 @@ are listed, newest first. The reasons behind the changes are in
 
 ### Changed
 
+- The star is placed more precisely in the slit: the plate solve that puts
+  it there (`pointing_72ed`) now works on a window of the guide image
+  centred on the slit (`subplugin_params.pointing_72ed.solve_window_fraction`,
+  0.5 of the image's height), where the astrometric solution is more
+  accurate than over the whole image. When the window holds too few stars,
+  the whole image is solved with a finer distortion model (SIP order 3).
+  The log says which was used (`window_order2` / `full_order3`).
 - An installation's own configuration now lives in `~/.config/rosace/`
   (`config.yaml`, and its hardware profiles next to it), outside the code:
   a bare `rosace` starts it, or the INDI simulators when there is none.

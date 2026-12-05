@@ -4,7 +4,9 @@ capture_guide_image()/solve_wcs()/world_to_pixel() are all monkeypatched
 here -- their own behavior is covered by acquisition_helpers' and
 plate_solve_helper's own test files; these tests only cover this
 sub-plugin's own orchestration: which arguments it passes to each of them,
-in which order, and the pixel-correction math in between. slit_position()
+in which order, and the pixel-correction math in between (the plate-solve
+window included: capture_guide_image() returns a real, small FITS file).
+slit_position()
 is not patched: the real helper reads the default slit from
 acquisition_helpers.SUBPLUGIN_PARAMS, patched below.
 Launch: pytest plugins/sequencer_plugins/pointing_72ed/test_pointing_72ed.py -v
@@ -13,14 +15,17 @@ Launch: pytest plugins/sequencer_plugins/pointing_72ed/test_pointing_72ed.py -v
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock
 
+import numpy as np
 import pytest
 from astropy.coordinates import SkyCoord
+from astropy.io import fits
 
 from rosace.hardware.errors import DeviceCommandError
 from rosace.models import Observation, Target
 from rosace.plugins.sequencer_plugins import acquisition_helpers
 from rosace.plugins.sequencer_plugins.pointing_72ed import pointing_72ed
-from rosace.plugins.sequencer_plugins.pointing_72ed.pointing_72ed import Pointing72edPlugin
+from rosace.plugins.sequencer_plugins.plate_solve_helper import PlateSolveError
+from rosace.plugins.sequencer_plugins.pointing_72ed.pointing_72ed import Pointing72edPlugin, _window_bounds
 
 TARGET_NAME = "* alf Lyr"
 QUERIED_NAME = "Vega"
@@ -37,6 +42,11 @@ LOCK_X, LOCK_Y = 300.0, 250.0
 TARGET_PIXEL_X, TARGET_PIXEL_Y = 15.0, 20.0  # distinct from SLIT_X/SLIT_Y, to exercise the residual
 
 IMAGE_NAME = "GUIDING_Vega_0_30s_20260813_120010.fits"
+# Guide image size: with the default window fraction (0.5) the window is a
+# 30 px square, which the default slit (10, 12) puts at the image's corner --
+# so window and full-image pixel positions coincide in the tests that don't
+# look at the window itself.
+IMAGE_WIDTH, IMAGE_HEIGHT = 80, 60
 
 
 def _make_obs() -> Observation:
@@ -58,11 +68,12 @@ def _make_obs() -> Observation:
 
 
 @pytest.fixture(autouse=True)
-def mock_dependencies(monkeypatch):
-    # MagicMock(name=...) does NOT set a real `.name` attribute -- assigning
-    # `.name` after construction is what makes it a plain attribute.
-    image = MagicMock()
-    image.name = IMAGE_NAME
+def mock_dependencies(monkeypatch, tmp_path):
+    image = tmp_path / IMAGE_NAME
+    header = fits.Header()
+    header["RA"], header["DEC"], header["OBJECT"] = CORRECTED_RA, CORRECTED_DEC, QUERIED_NAME
+    data = np.arange(IMAGE_WIDTH * IMAGE_HEIGHT, dtype=np.uint16).reshape(IMAGE_HEIGHT, IMAGE_WIDTH)
+    fits.writeto(image, data, header)
     capture_mock = AsyncMock(return_value=image)
     solve_wcs_mock = AsyncMock()
     world_to_pixel_mock = MagicMock(return_value=(TARGET_PIXEL_X, TARGET_PIXEL_Y))
@@ -74,9 +85,11 @@ def mock_dependencies(monkeypatch):
         "slit_x": SLIT_X, "slit_y": SLIT_Y,
     }
     monkeypatch.setattr(pointing_72ed, "SUBPLUGIN_PARAMS", {"guiding": guiding})
+    monkeypatch.setattr(pointing_72ed, "SOLVE_WINDOW_FRACTION", 0.5)
     monkeypatch.setattr(acquisition_helpers, "SUBPLUGIN_PARAMS", {"guiding": guiding})
     return {
         "capture_guide_image": capture_mock, "solve_wcs": solve_wcs_mock, "world_to_pixel": world_to_pixel_mock,
+        "image": image,
     }
 
 
@@ -211,7 +224,7 @@ class TestPointing72edPlugin:
         result = await Pointing72edPlugin().execute(obs)
 
         assert result is obs
-        assert obs.sequencer_data["pointing_72ed"] == {"guide_image": IMAGE_NAME}
+        assert obs.sequencer_data["pointing_72ed"] == {"guide_image": IMAGE_NAME, "solve_method": "window_order2"}
 
     async def test_records_the_phd2_settling_time(self):
         """guiding_settle_s, for the night's time budget: both settles."""
@@ -227,3 +240,93 @@ class TestPointing72edPlugin:
         await Pointing72edPlugin().execute(obs)
 
         assert 0.09 <= obs.measurements["guiding_settle_s"] < 0.5
+
+
+class TestWindowBounds:
+
+    def test_square_of_the_fraction_of_the_smaller_dimension_centred_on_the_slit(self):
+        assert _window_bounds(958.0, 527.0, 0.5, 1920, 1200) == (658, 227, 1258, 827)
+
+    def test_shifted_to_stay_inside_the_image(self):
+        assert _window_bounds(5.0, 1190.0, 0.5, 1920, 1200) == (0, 600, 600, 1200)
+
+    def test_fraction_of_one_takes_the_whole_smaller_dimension(self):
+        assert _window_bounds(958.0, 527.0, 1.0, 1920, 1200) == (358, 0, 1558, 1200)
+
+    def test_side_larger_than_the_image_is_cut_to_it(self):
+        assert _window_bounds(958.0, 527.0, 2.0, 1920, 1200) == (0, 0, 1920, 1200)
+
+
+class TestPlateSolveMethod:
+
+    async def test_window_solved_in_order_2_around_the_slit(self, mock_dependencies, caplog):
+        obs = _make_obs()
+        obs.sequencer_data["slit_xy"] = {"status": "calculated", "slit_x": 40.0, "slit_y": 30.0, "image": "a.fits"}
+        caplog.set_level("INFO", logger="spectro.subplugin.pointing_72ed")
+
+        await Pointing72edPlugin().execute(obs)
+
+        calls = mock_dependencies["solve_wcs"].await_args_list
+        assert len(calls) == 1
+        window = calls[0].args[0]
+        assert window.endswith("GUIDING_Vega_0_30s_20260813_120010_window.fits")
+        assert calls[0].kwargs.get("tweak_order") is None
+        assert calls[0].kwargs["ra_hint"] == pytest.approx(CORRECTED_RA)
+        assert calls[0].kwargs["dec_hint"] == pytest.approx(CORRECTED_DEC)
+        # 30 px window centred on (40, 30): corner (25, 15)
+        with fits.open(window) as hdul:
+            assert hdul[0].data.shape == (30, 30)
+            assert hdul[0].data[0, 0] == 15 * IMAGE_WIDTH + 25
+            assert hdul[0].header["RA"] == pytest.approx(CORRECTED_RA)
+            assert "NAXIS1" in hdul[0].header and hdul[0].header["NAXIS1"] == 30
+        x, y = TARGET_PIXEL_X + 25, TARGET_PIXEL_Y + 15
+        obs.hardware["phd2"].set_lock_position.assert_awaited_once_with(
+            LOCK_X - (x - 40.0), LOCK_Y - (y - 30.0), exact=True
+        )
+        assert obs.sequencer_data["pointing_72ed"]["solve_method"] == "window_order2"
+        assert "Plate solve method for Vega: window_order2 (30x30 px around the slit" in caplog.text
+        assert "method=window_order2" in caplog.text
+
+    async def test_window_failure_falls_back_to_the_full_image_in_order_3(self, mock_dependencies, caplog):
+        obs = _make_obs()
+        mock_dependencies["solve_wcs"].side_effect = [PlateSolveError("no WCS solution"), None]
+        caplog.set_level("INFO", logger="spectro.subplugin.pointing_72ed")
+
+        await Pointing72edPlugin().execute(obs)
+
+        calls = mock_dependencies["solve_wcs"].await_args_list
+        assert len(calls) == 2
+        assert calls[1].args[0] == str(mock_dependencies["image"])
+        assert calls[1].kwargs["tweak_order"] == 3
+        assert mock_dependencies["world_to_pixel"].call_args.args[0] == str(mock_dependencies["image"])
+        obs.hardware["phd2"].set_lock_position.assert_awaited_once_with(
+            LOCK_X - (TARGET_PIXEL_X - SLIT_X), LOCK_Y - (TARGET_PIXEL_Y - SLIT_Y), exact=True
+        )
+        assert obs.sequencer_data["pointing_72ed"]["solve_method"] == "full_order3"
+        warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+        assert len(warnings) == 1 and "Window plate solve failed" in warnings[0].getMessage()
+        assert "Plate solve method for Vega: full_order3 (window solve failed" in caplog.text
+        assert "method=full_order3" in caplog.text
+
+    async def test_both_solves_failing_raises_without_touching_phd2_lock(self, mock_dependencies):
+        obs = _make_obs()
+        mock_dependencies["solve_wcs"].side_effect = PlateSolveError("no WCS solution")
+
+        with pytest.raises(PlateSolveError):
+            await Pointing72edPlugin().execute(obs)
+
+        obs.hardware["phd2"].set_lock_position.assert_not_awaited()
+
+    async def test_no_window_configured_solves_the_full_image_in_order_3(self, mock_dependencies, monkeypatch, caplog):
+        monkeypatch.setattr(pointing_72ed, "SOLVE_WINDOW_FRACTION", None)
+        obs = _make_obs()
+        caplog.set_level("INFO", logger="spectro.subplugin.pointing_72ed")
+
+        await Pointing72edPlugin().execute(obs)
+
+        calls = mock_dependencies["solve_wcs"].await_args_list
+        assert len(calls) == 1
+        assert calls[0].args[0] == str(mock_dependencies["image"])
+        assert calls[0].kwargs["tweak_order"] == 3
+        assert not (mock_dependencies["image"].parent / "GUIDING_Vega_0_30s_20260813_120010_window.fits").exists()
+        assert "full_order3 (no window configured" in caplog.text

@@ -90,6 +90,11 @@ subplugin_params:
 
   pointing_72ed:
     phase2_search_radius_deg: 1
+    # Side of the plate-solve window centred on the slit, as a fraction of the
+    # guide image's smaller dimension (SIP order 2); if the window cannot be
+    # solved, the whole image is solved with SIP order 3. none: whole image,
+    # SIP order 3, directly.
+    solve_window_fraction: 0.5
 
   slit_xy:
     light_source: FLAT

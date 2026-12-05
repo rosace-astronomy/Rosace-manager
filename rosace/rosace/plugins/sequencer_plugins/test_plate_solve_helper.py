@@ -252,6 +252,27 @@ class TestSolveWcs:
         assert float(cmd[cmd.index("--scale-low") + 1]) == pytest.approx(1.9)
         assert float(cmd[cmd.index("--scale-high") + 1]) == pytest.approx(2.1)
 
+    async def test_tweak_order_passed_when_given(self, tmp_path, monkeypatch):
+        _stub_which(monkeypatch)
+        cmds: list = []
+        _install_fake_solve(monkeypatch, captured_cmds=cmds)
+        path = _make_guide_fits(tmp_path)
+
+        await solve_wcs(str(path), tweak_order=3)
+
+        cmd = cmds[0]
+        assert cmd[cmd.index("--tweak-order") + 1] == "3"
+
+    async def test_no_tweak_order_by_default(self, tmp_path, monkeypatch):
+        _stub_which(monkeypatch)
+        cmds: list = []
+        _install_fake_solve(monkeypatch, captured_cmds=cmds)
+        path = _make_guide_fits(tmp_path)
+
+        await solve_wcs(str(path))
+
+        assert "--tweak-order" not in cmds[0]
+
     async def test_record_error_requires_observation_id(self, tmp_path):
         # No stubbing needed -- this must fail before solve-field is ever invoked.
         path = _make_guide_fits(tmp_path)
