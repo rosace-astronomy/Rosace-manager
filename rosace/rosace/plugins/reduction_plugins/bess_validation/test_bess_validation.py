@@ -12,7 +12,7 @@ import pytest
 from rosace.database import db_init
 from rosace.plugins.reduction_plugins.bess_validation import bess_validation as module
 from rosace.plugins.reduction_plugins.bess_validation.bess_validation import BessValidationPlugin, build_validation_data
-from rosace.plugins.reduction_plugins.summary.test_summary import _setup
+from rosace.plugins.reduction_plugins.summary.test_summary import TestSlitPlacement, _setup
 
 FINAL = "20260925T213751_Vega_0e37017f"
 
@@ -30,6 +30,7 @@ class TestBuildValidationData:
 
     def test_every_part(self, tmp_path, monkeypatch):
         obs, session = _setup(tmp_path, monkeypatch)
+        TestSlitPlacement._star_in_slit(obs, session, monkeypatch)     # a star 0.6 px above the slit
 
         data = build_validation_data(obs)
 
@@ -42,10 +43,15 @@ class TestBuildValidationData:
         assert data["spectrum"]["file"] == f"{FINAL}.fits"
         assert {line["name"] for line in data["spectrum"]["overlay"]["lines"]} >= {"He I 5876"}
         assert data["guide"]["file"] == "GUIDING_Vega.fits"
-        assert data["guide"]["overlay"]["point"] == [50.0, 40.0]
+        assert data["guide"]["overlay"]["point"] == [100.0, 80.0]
         assert data["guide"]["overlay"]["star"] is None          # no astrometric solution here
         assert data["plots"] == {"guiding": f"{FINAL}_validation_guiding.png",
-                                 "frames": f"{FINAL}_validation_frames.png"}
+                                 "frames": f"{FINAL}_validation_frames.png",
+                                 "slit": f"{FINAL}_validation_slit.png"}
+        placement = data["quality"]["slit_placement"]
+        assert placement["dy_px"] == pytest.approx(0.6, abs=0.05)
+        assert placement["percent"] == pytest.approx(30.0, abs=2.5)
+        assert placement["slit_width_px"] == 4.0
         for name in data["plots"].values():
             assert (session / name).read_bytes()[:4] == b"\x89PNG"
         frame2d = obs.reduction_data["smile_target_images"][-1]           # the last corrected frame
@@ -71,6 +77,9 @@ class TestBuildValidationData:
         assert data["plots"]["guiding"] is None
         assert "no guide log recorded" in data["unavailable"]["guiding_plot"]
         assert data["plots"]["frames"] == f"{FINAL}_validation_frames.png"
+        assert data["plots"]["slit"] is None
+        assert data["quality"]["slit_placement"] is None
+        assert "no post-science guide image" in data["unavailable"]["slit_placement"]
         assert "guide not available" in caplog.text
 
     def test_one_sky_image_missing_keeps_the_other(self, tmp_path, monkeypatch):
@@ -158,6 +167,7 @@ class TestRebuildValidationData:
         monkeypatch.setattr(module, "DB_PATH", db_path)
         await db_init()
         obs, session = _setup(tmp_path, monkeypatch)
+        TestSlitPlacement._star_in_slit(obs, session, monkeypatch)
         ctx = SessionContext(site_name="St-Pancrasse", session_dir=str(session), started_at=datetime.now(timezone.utc))
         obs.session_id = ctx.session_id
         obs.yaml_file = "20260925T213751_Vega.yaml"
@@ -176,4 +186,4 @@ class TestRebuildValidationData:
         assert module.rebuild_validation_data(apply=True) == [(obs.id, "Vega", "written")]
         data = json.loads((session / f"{FINAL}_validation.json").read_text())
         assert data["header"]["star"] == "Vega"
-        assert data["guide"]["overlay"]["point"] == [50.0, 40.0]
+        assert data["guide"]["overlay"]["point"] == [100.0, 80.0]

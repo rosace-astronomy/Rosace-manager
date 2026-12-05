@@ -92,6 +92,12 @@ from ....phd2.guide_log import parse_guide_log, settled_frame
 from ....session_log_extractor import read_log_lines
 from ...sequencer_plugins.acquisition_helpers import slit_position, target_coord
 from ...sequencer_plugins.plate_solve_helper import world_to_pixel
+from ...sequencer_plugins.slit_placement_helpers import (
+    SlitPlacement,
+    measure_star_in_slit,
+    model_values,
+    percent_of_half_width,
+)
 from ...sequencer_plugins.slit_xy.slit_xy import measure_slit, parse_area, search_zone
 from ...sub_plugin_base import SubPlugin
 from ..dispersion_law.dispersion_law import detect_lines, read_reference_lines
@@ -113,12 +119,15 @@ SLIT_BOX_HALF_HEIGHT_PX = 20      # half-height of the box drawn around the meas
 SHORT_SERIES_SECONDS = 600        # below, the time axis shows seconds
 MIN_SERIES_SPAN_FRACTION = 0.10   # frame-by-frame axes span at least +-10 % of the mean
 ZOOM_STRETCH_SIGMA = 15           # slit zoom: white at the sky median + 15 noise sigmas
+PLACEMENT_HALF_PX = 12            # star-in-the-slit cutout: half-size around the star (px)
+PLACEMENT_PROFILE_HALF_COLUMNS = 2   # star-in-the-slit profile: columns summed on each side of the star
 HELIUM_LINES_A = {"He I 4026": 4026.19, "He I 4471": 4471.48, "He I 4921": 4921.93,
                   "He I 5876": 5875.62, "He I 6678": 6678.15}
 LOG_MAX_LINES = 60
 GUIDE_ERROR_MIN_LIMIT_ARCSEC = 3.0   # PHD2 page: smallest error axis (+-)
 GUIDE_PULSE_MIN_LIMIT_MS = 300       # PHD2 page: smallest pulse axis (+-)
-SERIES_RECT = (0.13, 0.49, 0.72, 0.15)   # frame-by-frame flux and sky, page 2
+SERIES_RECT = (0.13, 0.405, 0.72, 0.095)   # frame-by-frame flux and sky, page 2
+PLACEMENT_RECTS = ((0.08, 0.56, 0.16, 0.105), (0.29, 0.56, 0.22, 0.105))   # star in the slit: cutout, profile
 EXPOSURE_BAND = "#b9cdb9"            # science exposures, a tint of the web GUI's accent colour
 SETTLING_BAND = "#e3e3e3"            # PHD2 settling, left out of the guiding statistics
 GUIDE_COLOURS = {"RA": ("#0b2f5c", "#5b8fd0"), "Dec": ("#5c140b", "#e0705c")}   # (error curve, pulse bars)
@@ -218,7 +227,24 @@ def quality_items(ctx: SummaryContext) -> list[tuple[str, bool]]:
         items.append((f"Guiding RMS {h['GUIDRMS']:.2f}\"", True))
     else:
         items.append(("Guiding: not measured", False))
+    items.append(_placement_item(ctx))
     return items
+
+
+def _placement_item(ctx: SummaryContext) -> tuple[str, bool]:
+    """The star's offset across the slit, as stop_phd2_guiding measured it
+    (obs.measurements), or measured again for an observation recorded before."""
+    measurements = ctx.obs.measurements
+    if "slit_offset_y_px" in measurements:
+        dy, percent = measurements["slit_offset_y_px"], measurements.get("slit_offset_percent")
+    else:
+        try:
+            values = slit_placement(ctx)[2]
+        except Exception:
+            return ("In slit: not measured", False)
+        dy, percent = values["dy_px"], values["percent"]
+    share = f" ({percent:+.0f} %)" if percent is not None else ""
+    return (f"In slit {dy:+.2f} px{share}", True)
 
 
 def _draw_header(figure: Figure, ctx: SummaryContext) -> None:
@@ -332,6 +358,101 @@ def _draw_guide(figure: Figure, ctx: SummaryContext) -> None:
     zoom.legend(loc="upper right", fontsize=7)
 
 
+def slit_placement(ctx: SummaryContext) -> tuple[SlitPlacement, np.ndarray, dict]:
+    """The star across the slit on stop_phd2_guiding's post-science guide
+    image: (the fit, the image, the values shown). Measured with the same
+    function and inputs as stop_phd2_guiding (slit position in force,
+    slit_xy's angle), so an observation recorded before that step kept the
+    measurement gets it too; computed once per context. Raises when there is
+    no post-science image or the star cannot be measured."""
+    cached = getattr(ctx, "_slit_placement", None)
+    if cached is not None:
+        return cached
+    stop = ctx.obs.sequencer_data.get("stop_phd2_guiding") or {}
+    if not stop.get("guide_image"):
+        raise FileNotFoundError("no post-science guide image recorded in the observation")
+    path = ctx.session_dir / stop["guide_image"]
+    image = fits.getdata(path).astype(np.float64)
+    slit_x, slit_y = slit_position(ctx.obs)
+    angle_deg = (ctx.obs.sequencer_data.get("slit_xy") or {}).get("angle_deg") or 0.0
+    placement = measure_star_in_slit(image, slit_x, slit_y, angle_deg)
+    guiding = SUBPLUGIN_PARAMS.get("guiding", {})
+    width, scale = guiding.get("slit_width_px"), guiding.get("sampling_arcsec")
+    values = {
+        "image": path.name,
+        "star_y": round(placement.star_y, 2), "slit_y": round(placement.slit_y, 2),
+        "dy_px": round(placement.dy_px, 2),
+        "dy_arcsec": round(placement.dy_px * scale, 2) if scale else None,
+        "percent": round(percent_of_half_width(placement.dy_px, width), 1) if width else None,
+        "slit_width_px": width, "fitted_width_px": round(placement.fitted_width_px, 2),
+        "saturated": placement.saturated,
+    }
+    ctx._slit_placement = (placement, image, values)
+    return ctx._slit_placement
+
+
+def placement_text(values: dict) -> list[str]:
+    """The measured values, as the lines shown above the star-in-the-slit plots."""
+    arcsec = f" ({values['dy_arcsec']:+.1f}\")" if values["dy_arcsec"] is not None else ""
+    share = (f"{values['percent']:+.0f} % of the half-width ({values['slit_width_px']:g} px slit)"
+             if values["percent"] is not None else "half-width not configured")
+    saturated = f"  ({values['saturated']} saturated px left out)" if values["saturated"] else ""
+    return [f"Star - slit: {values['dy_px']:+.2f} px{arcsec}", share,
+            f"star y {values['star_y']:.2f},  slit y {values['slit_y']:.2f}",
+            f"slit width fitted: {values['fitted_width_px']:.1f} px{saturated}"]
+
+
+def draw_slit_placement(make_axes, ctx: SummaryContext) -> dict:
+    """The star across the slit: a cutout around the star with the slit's
+    edges and the star's measured centre, and beside it, on the same rows,
+    the star's profile across the slit (data and fitted model), the slit
+    shaded. make_axes() returns (cutout axes, profile axes) -- called only
+    once the measurement is done, so a failure leaves no empty axes behind.
+    Returns the values (slit_placement()). Shared with bess_validation."""
+    placement, image, values = slit_placement(ctx)
+    cut_axes, profile_axes = make_axes()
+    half = PLACEMENT_HALF_PX
+    cx, cy = int(round(placement.star_x)), int(round(placement.slit_y))
+    x0, x1, y0, y1 = cx - half, cx + half + 1, cy - half, cy + half + 1
+    cutout = image[y0:y1, x0:x1]
+    cut_axes.imshow(cutout, origin="lower", cmap="gray", vmin=placement.background_adu,
+                    vmax=float(np.percentile(cutout, 99.5)), extent=(x0 - 0.5, x1 - 0.5, y0 - 0.5, y1 - 0.5))
+    width = values["slit_width_px"] or placement.fitted_width_px
+    tilt = np.tan(np.radians(placement.angle_deg))
+    xs = np.array([x0 - 0.5, x1 - 0.5])
+    for side in (-1, 1):
+        cut_axes.plot(xs, placement.slit_y_ref + side * width / 2 + (xs - placement.slit_x) * tilt, "--",
+                      color="#5bc0de", lw=1.2)
+    cut_axes.plot(xs, placement.slit_y_ref + (xs - placement.slit_x) * tilt, ":", color="#5bc0de", lw=0.9)
+    cut_axes.plot(placement.star_x, placement.star_y, "+", color="#e74c3c", ms=14, mew=1.6)
+    cut_axes.set_xlim(x0 - 0.5, x1 - 0.5)
+    cut_axes.set_ylim(y0 - 0.5, y1 - 0.5)
+    cut_axes.set_title("Slit edges (blue), star centre (red)", fontsize=7.5)
+    cut_axes.tick_params(labelsize=6.5)
+
+    # Profile across the slit: a few columns around the star, summed
+    columns = np.arange(cx - PLACEMENT_PROFILE_HALF_COLUMNS, cx + PLACEMENT_PROFILE_HALF_COLUMNS + 1)
+    rows = np.arange(y0, y1)
+    data = image[y0:y1, columns[0]:columns[-1] + 1].sum(axis=1) - placement.background_adu * columns.size
+    fine = np.linspace(y0 - 0.5, y1 - 0.5, 300)
+    grid_y, grid_x = np.meshgrid(fine, columns.astype(float), indexing="ij")
+    model = model_values(placement, grid_x, grid_y).sum(axis=1) - placement.background_adu * columns.size
+    star_only = placement.amplitude_adu * np.exp(-0.5 * ((grid_x - placement.star_x) / placement.sigma_x_px) ** 2
+                                                 - 0.5 * ((grid_y - placement.star_y) / placement.sigma_y_px) ** 2)
+    centre = placement.slit_y_ref + (cx - placement.slit_x) * tilt
+    profile_axes.axhspan(centre - width / 2, centre + width / 2, color="#5bc0de", alpha=0.25, lw=0)
+    profile_axes.plot(star_only.sum(axis=1) / 1000, fine, ":", color="#777", lw=1, label="star without slit")
+    profile_axes.plot(model / 1000, fine, "-", color="#1d3c6e", lw=1.2, label="model")
+    profile_axes.plot(data / 1000, rows, "o", color="#000", ms=2.5, label="image")
+    profile_axes.axhline(placement.star_y, color="#e74c3c", lw=1)
+    profile_axes.set_ylim(y0 - 0.5, y1 - 0.5)
+    profile_axes.set_xlabel("kADU", fontsize=7)
+    profile_axes.set_title("Profile across the slit", fontsize=7.5)
+    profile_axes.tick_params(labelsize=6.5)
+    profile_axes.legend(loc="lower right", fontsize=5.5, handlelength=1.5)
+    return values
+
+
 def slit_segment(ctx: SummaryContext) -> list[float] | None:
     """The slit measured by slit_xy, [xa, ya, xb, yb]: from its casier, or,
     for an observation recorded before slit_xy kept it, measured again on the
@@ -384,6 +505,15 @@ def _centred_limits(values: np.ndarray) -> tuple[float, float]:
     return centre - half, centre + half
 
 
+def _draw_placement(figure: Figure, ctx: SummaryContext) -> None:
+    values = draw_slit_placement(lambda: tuple(figure.add_axes(rect) for rect in PLACEMENT_RECTS), ctx)
+    figure.text(0.57, 0.665, "Star in the slit (measured)", fontsize=9.5, fontweight="bold", va="top")
+    for i, line in enumerate(placement_text(values)):
+        figure.text(0.57, 0.643 - i * 0.017, line, fontsize=8.5 if i < 2 else 7.5, va="top",
+                    color="#000" if i < 2 else "#444")
+    figure.text(0.57, 0.565, f"post-science guide image {values['image']}", fontsize=6.5, color="#444")
+
+
 def _draw_series(figure: Figure, ctx: SummaryContext) -> None:
     draw_frame_series(lambda: figure.add_axes(SERIES_RECT), ctx)
 
@@ -418,8 +548,9 @@ def draw_frame_series(make_axes, ctx: SummaryContext) -> None:
 def page_guiding(ctx: SummaryContext) -> Figure:
     figure = _page(f"{ctx.title} - guiding and sky", ctx.subtitle)
     for draw, rect, what in ((_draw_guide, (0.06, 0.70, 0.90, 0.20), "Guide image"),
+                             (_draw_placement, (0.06, 0.56, 0.90, 0.105), "Star in the slit"),
                              (_draw_series, SERIES_RECT, "Frame-by-frame flux and sky"),
-                             (_draw_phd2_guiding, (0.11, 0.055, 0.77, 0.37), "PHD2 guiding")):
+                             (_draw_phd2_guiding, (0.11, 0.04, 0.77, 0.24), "PHD2 guiding")):
         try:
             draw(figure, ctx)
         except Exception as error:
@@ -443,7 +574,7 @@ def _symmetric_limit(values: np.ndarray, minimum: float) -> float:
 
 
 def _draw_phd2_guiding(figure: Figure, ctx: SummaryContext) -> None:
-    rects = {"RA": (0.11, 0.235, 0.77, 0.14), "Dec": (0.11, 0.055, 0.77, 0.14)}
+    rects = {"RA": (0.11, 0.18, 0.77, 0.10), "Dec": (0.11, 0.04, 0.77, 0.10)}
     name, stats, scale = draw_guiding_axes(lambda axis: figure.add_axes(rects[axis]), ctx)
     if stats:
         text = (f"After settling: RMS {stats['total_rms_arcsec']:.2f}\" (RA {stats['ra_rms_arcsec']:.2f}\", "
@@ -452,9 +583,9 @@ def _draw_phd2_guiding(figure: Figure, ctx: SummaryContext) -> None:
                 f"{scale:g}\"/px")
     else:
         text = "Guiding statistics: not measured"
-    figure.text(0.5, 0.428, text, ha="center", fontsize=8.5)
-    figure.text(0.5, 0.414, f"{Path(name).name}", ha="center", fontsize=7, color="#444")
-    figure.text(0.5, 0.401, "Curve: star error.  Bars: correction pulse, in the direction it moves the star "
+    figure.text(0.5, 0.330, text, ha="center", fontsize=8.5)
+    figure.text(0.5, 0.317, f"{Path(name).name}", ha="center", fontsize=7, color="#444")
+    figure.text(0.5, 0.305, "Curve: star error.  Bars: correction pulse, in the direction it moves the star "
                             "(East, North up).  Green: science exposures.  Grey: settling, not measured.", ha="center", fontsize=7, color="#444")
 
 

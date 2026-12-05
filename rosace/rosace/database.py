@@ -91,7 +91,9 @@ async def db_init() -> None:
                 guiding_settle_s     REAL,
                 moon_distance_deg    REAL,
                 moon_illumination    REAL,
-                moon_altitude_deg    REAL
+                moon_altitude_deg    REAL,
+                slit_offset_y_px     REAL,
+                slit_offset_percent  REAL
             )
         """)
         # The observation's final documents (Observation.documents), copied after
@@ -421,6 +423,8 @@ MEASUREMENT_COLUMNS = {
     "moon_distance_deg": "moon_distance_deg",
     "moon_illumination": "moon_illumination",
     "moon_altitude_deg": "moon_altitude_deg",
+    "slit_offset_y_px": "slit_offset_y_px",
+    "slit_offset_percent": "slit_offset_percent",
 }
 
 

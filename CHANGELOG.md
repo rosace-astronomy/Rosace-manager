@@ -9,6 +9,16 @@ are listed, newest first. The reasons behind the changes are in
 
 ### Added
 
+- The star's placement across the slit, measured on its light on the guide
+  image taken after the science exposures: the star and the dark slit are
+  fitted together, giving their offset in pixels and arcseconds and as a
+  percentage of the slit's half-width (0 % in the middle, 100 % at the
+  edge; the width is `subplugin_params.guiding.slit_width_px`, 4.1 px for a
+  23 µm slit). In the log, in the summary PDF (page 1 and a new panel on
+  page 2) and on the BeSS validation page (spectra already in the list:
+  `rosace --build-validation-data --apply`). **Before starting this
+  version**, add two `REAL` columns to the `observations` table of an
+  existing `rosace.db`: `slit_offset_y_px` and `slit_offset_percent`.
 - `rosace --horizon`: checks the local horizon on the sky. The mount points
   at each point of it (`340 345`, a zone `280-20/5`, or the whole horizon
   file), an image is taken with the guiding camera, plate-solved

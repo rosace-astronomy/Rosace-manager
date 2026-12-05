@@ -39,7 +39,7 @@ def final_name(obs) -> str:
 def validation_file_name(final_spectrum: str, part: str) -> str:
     """Name of one file of the BeSS validation page, next to the final
     spectrum in the session directory: part "data" -> "<final>_validation.json",
-    "guiding"/"frames" -> "<final>_validation_<part>.png". Written by the
+    "guiding"/"frames"/"slit" -> "<final>_validation_<part>.png". Written by the
     bess_validation REDUCTION step, read by the BeSS validation API."""
     stem = Path(final_spectrum).stem
     return f"{stem}_validation.json" if part == "data" else f"{stem}_validation_{part}.png"

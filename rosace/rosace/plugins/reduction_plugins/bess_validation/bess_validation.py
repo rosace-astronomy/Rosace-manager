@@ -11,7 +11,8 @@ validation web page (gui/src/be_validation.ts, served at /be/). This step:
    directory (names from file_names.validation_file_name()):
    "<final>_validation.json" -- header (star, date, program, IDs,
    exposures), quality indicators (resolving power, SNR per zone, guiding
-   statistics, star-to-slit offset, frames rejected by stack), the final
+   statistics, star-to-slit offset, the star's placement across the slit
+   measured on its light, frames rejected by stack), the final
    spectrum and its overlay (law coverage, Balmer and He I lines), the
    post-science guide image and its overlay (measured slit, slit position
    in force, star from the astrometric solution), the last corrected 2D
@@ -20,9 +21,11 @@ validation web page (gui/src/be_validation.ts, served at /be/). This step:
    camera's wide-field image as wide_field_image annotated it, each one
    on its own (null and its reason when missing) --, the two plots below, the
    observation's warnings and errors, the summary PDF's name, and "files",
-   the only files the page may fetch; and two plots,
-   "<final>_validation_guiding.png" (PHD2 guiding, RA and Dec) and
-   "<final>_validation_frames.png" (star flux and sky level frame by frame).
+   the only files the page may fetch; and three plots,
+   "<final>_validation_guiding.png" (PHD2 guiding, RA and Dec),
+   "<final>_validation_frames.png" (star flux and sky level frame by frame)
+   and "<final>_validation_slit.png" (the star across the slit: cutout and
+   profile, as on the summary's page 2).
 
 The data come from the same functions as the summary PDF (summary.py), so
 the page and the PDF always agree. The page is for deciding right after the
@@ -66,8 +69,10 @@ from ..summary.summary import (
     SummaryContext,
     draw_frame_series,
     draw_guiding_axes,
+    draw_slit_placement,
     guide_image,
     log_events,
+    slit_placement,
     slit_segment,
 )
 
@@ -77,6 +82,7 @@ RUNNING_MAX_AGE_HOURS = 24           # a "running" session older than this is st
 PLOT_DPI = 100
 GUIDING_FIGURE_INCHES = (12.0, 5.5)   # two panels, RA above Dec
 FRAMES_FIGURE_INCHES = (6.5, 4.5)     # shown next to the guide image
+SLIT_FIGURE_INCHES = (6.5, 3.2)       # star in the slit: cutout and profile
 
 
 def _header(ctx: SummaryContext) -> dict:
@@ -200,6 +206,13 @@ def _frames_plot(ctx: SummaryContext, name: str) -> str:
     return name
 
 
+def _slit_plot(ctx: SummaryContext, name: str) -> str:
+    figure = Figure(figsize=SLIT_FIGURE_INCHES, layout="constrained")
+    draw_slit_placement(lambda: tuple(figure.subplots(1, 2, width_ratios=(1, 1.4))), ctx)
+    _save(figure, ctx.session_dir / name)
+    return name
+
+
 def build_validation_data(obs: Observation) -> dict:
     """Writes the validation page's JSON and plots next to the final spectrum
     (see module docstring) and returns the JSON's content. Raises only when
@@ -224,6 +237,7 @@ def build_validation_data(obs: Observation) -> dict:
     plots = {
         "guiding": part("guiding_plot", lambda: _guiding_plot(ctx, validation_file_name(final, "guiding"))),
         "frames": part("frames_plot", lambda: _frames_plot(ctx, validation_file_name(final, "frames"))),
+        "slit": part("slit_plot", lambda: _slit_plot(ctx, validation_file_name(final, "slit"))),
     }
     warnings = part("warnings", lambda: [{"phase": phase, "time": time, "level": level, "message": message}
                                          for phase, time, level, message in log_events(obs)])
@@ -239,9 +253,13 @@ def build_validation_data(obs: Observation) -> dict:
     files += [image["file"] for image in sky.values() if image]
     if summary_pdf:
         files.append(summary_pdf)
+    quality = part("quality", lambda: _quality(ctx))
+    if quality is not None:
+        # The star's placement across the slit (slit_placement() in summary.py)
+        quality["slit_placement"] = part("slit_placement", lambda: slit_placement(ctx)[2])
     data = {
         "header": part("header", lambda: _header(ctx)),
-        "quality": part("quality", lambda: _quality(ctx)),
+        "quality": quality,
         "spectrum": spectrum,
         "guide": guide,
         "frame2d": frame2d,

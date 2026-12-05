@@ -16,7 +16,7 @@ from astropy.coordinates import SkyCoord
 
 from rosace.models import Observation, Target
 from rosace.phd2.guide_log import RecordedSection
-from rosace.plugins.sequencer_plugins import acquisition_helpers
+from rosace.plugins.sequencer_plugins import acquisition_helpers, test_slit_placement_helpers
 from rosace.plugins.sequencer_plugins.stop_phd2_guiding import stop_phd2_guiding
 from rosace.plugins.sequencer_plugins.stop_phd2_guiding.stop_phd2_guiding import StopPhd2GuidingPlugin
 
@@ -144,7 +144,9 @@ class TestStopPhd2GuidingPlugin:
         result = await StopPhd2GuidingPlugin().execute(obs)
 
         assert result is obs
-        assert "stop_phd2_guiding" not in obs.sequencer_data
+        # The image (and the star-in-the-slit measurement, made on its light)
+        # are kept; only the astrometric residual is missing
+        assert obs.sequencer_data["stop_phd2_guiding"] == {"guide_image": GUIDE_IMAGE_NAME}
 
     async def test_phd2_stop_failure_still_fails_the_step(self, mock_dependencies):
         # Only the post-science check is optional: if PHD2 itself can't be stopped, it
@@ -251,3 +253,57 @@ class TestProperMotion:
         assert 9.0 < catalogue.separation(used).arcsec < 10.0
         stamp = mock_dependencies["capture_guide_image"].await_args.kwargs
         assert stamp["ra_deg"] == pytest.approx(used.ra.deg) and stamp["dec_deg"] == pytest.approx(used.dec.deg)
+
+
+class TestSlitPlacement:
+    """The star across the slit, measured on the post-science image's light."""
+
+    @pytest.fixture
+    def guide_image(self, monkeypatch):
+        """A synthetic guide image (star 0.6 px above the slit), with the slit
+        position in force where the test image has it."""
+        guiding = {"exposure_seconds": EXPOSURE_SECONDS, "sampling_arcsec": SAMPLING_ARCSEC,
+                   "slit_x": test_slit_placement_helpers.SLIT_X, "slit_y": test_slit_placement_helpers.SLIT_Y,
+                   "slit_width_px": 4.0}
+        monkeypatch.setattr(stop_phd2_guiding, "SUBPLUGIN_PARAMS", {"guiding": guiding})
+        monkeypatch.setattr(acquisition_helpers, "SUBPLUGIN_PARAMS", {"guiding": guiding})
+        fits_mock = MagicMock()
+        fits_mock.getdata.return_value = test_slit_placement_helpers.star_in_slit_image(star_y=80.6)
+        monkeypatch.setattr(stop_phd2_guiding, "fits", fits_mock)
+        return guiding
+
+    async def test_measurements_and_casier(self, guide_image, caplog):
+        obs = _make_obs()
+
+        with caplog.at_level(logging.INFO, logger="spectro.subplugin.stop_phd2_guiding"):
+            await StopPhd2GuidingPlugin().execute(obs)
+
+        assert obs.measurements["slit_offset_y_px"] == pytest.approx(0.6, abs=0.05)
+        assert obs.measurements["slit_offset_percent"] == pytest.approx(30.0, abs=2.5)
+        placement = obs.sequencer_data["stop_phd2_guiding"]["slit_placement"]
+        assert placement["dy_px"] == pytest.approx(0.6, abs=0.05)
+        assert placement["slit_y"] == pytest.approx(80.0, abs=0.1)
+        assert "residual_arcsec" in obs.sequencer_data["stop_phd2_guiding"]
+        assert "Star in the slit for Vega" in caplog.text
+        assert "% of the half-width" in caplog.text
+
+    async def test_no_percent_without_a_configured_width(self, guide_image):
+        del guide_image["slit_width_px"]
+        obs = _make_obs()
+
+        await StopPhd2GuidingPlugin().execute(obs)
+
+        assert "slit_offset_y_px" in obs.measurements
+        assert "slit_offset_percent" not in obs.measurements
+
+    async def test_a_failed_measurement_does_not_fail_the_observation(self, caplog):
+        # The default fixture's image is a MagicMock: the FITS cannot be read
+        obs = _make_obs()
+
+        with caplog.at_level(logging.WARNING, logger="spectro.subplugin.stop_phd2_guiding"):
+            await StopPhd2GuidingPlugin().execute(obs)
+
+        assert "Star in the slit not measured for Vega" in caplog.text
+        assert "slit_offset_y_px" not in obs.measurements
+        assert "slit_placement" not in obs.sequencer_data["stop_phd2_guiding"]
+        assert "residual_arcsec" in obs.sequencer_data["stop_phd2_guiding"]

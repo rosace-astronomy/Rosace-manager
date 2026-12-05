@@ -65,6 +65,7 @@ interface PageData {
 			ra_max_arcsec: number, dec_max_arcsec: number, frames: number, dropped: number,
 		} | null;
 		star_slit_offset_arcsec: number | null;
+		slit_placement?: SlitPlacement | null;	// absent from page data prepared before it existed
 		rejected_frames: string[];
 		frames: number;
 	} | null;
@@ -81,7 +82,7 @@ interface PageData {
 			scale_arcsec: number | null; field_deg: [ number, number ] | null; target_offset_arcmin: number | null;
 		} | null;
 	} | null;
-	plots: { guiding: string | null, frames: string | null };
+	plots: { guiding: string | null, frames: string | null, slit?: string | null };
 	warnings: { phase: string, time: string, level: string, message: string }[] | null;
 	summary_pdf: string | null;
 	files: string[];
@@ -195,6 +196,23 @@ function statusChip( status: Status ): Label {
 /** A panel with its title bar, like the main page's panels. */
 function panel( title: string, cls: string, content: any[] ): VBox {
 	return new VBox( { cls: `panel ${cls}`, content: [ new Label( { cls: "title", text: title } ), ...content ] } );
+}
+
+/** The star across the slit, measured on its light on the post-science guide image. */
+interface SlitPlacement {
+	star_y: number; slit_y: number; dy_px: number; dy_arcsec: number | null;
+	percent: number | null; slit_width_px: number | null; fitted_width_px: number; saturated: number;
+}
+
+function signed( value: number, digits: number ): string {
+	return `${value >= 0 ? "+" : ""}${value.toFixed( digits )}`;
+}
+
+/** "+2.02 px (+5.4″), +99 % de la demi-largeur" */
+function slitPlacementText( p: SlitPlacement ): string {
+	const arcsec = p.dy_arcsec !== null ? ` (${signed( p.dy_arcsec, 1 )}″)` : "";
+	const share = p.percent !== null ? `, ${signed( p.percent, 0 )} % de la demi-largeur` : "";
+	return `${signed( p.dy_px, 2 )} px${arcsec}${share}`;
 }
 
 /** One "label: value" line; a value not measured is shown in grey. */
@@ -427,6 +445,7 @@ class SpectrumView extends VBox {
 					? new VBox( { cls: "viewer-box guide-box", content: [ guide ] } )
 					: this.unavailable( data, "guide" ) ] ),
 				panel( "Flux et ciel, pose par pose", "frames", [ this.plot( data, "frames", "frames_plot" ) ] ),
+				panel( "Étoile dans la fente (mesurée)", "slit", this.slitPanel( data ) ),
 			] } ),
 			panel( "Guidage PHD2", "guiding", [ this.plot( data, "guiding", "guiding_plot" ) ] ),
 			this.warningsPanel( data ),
@@ -483,6 +502,7 @@ class SpectrumView extends VBox {
 			quality.push( infoLine( "Guidage (écart max)", g
 				? `AD ${arcsec( g.ra_max_arcsec )}, Dec ${arcsec( g.dec_max_arcsec )} — ${g.frames} poses PHD2, ${g.dropped} perdue(s)` : null ) );
 			quality.push( infoLine( "Écart étoile – fente", q.star_slit_offset_arcsec !== null ? arcsec( q.star_slit_offset_arcsec ) : null ) );
+			quality.push( infoLine( "Placement dans la fente", q.slit_placement ? slitPlacementText( q.slit_placement ) : null ) );
 			quality.push( infoLine( "Rejetées par stack", q.rejected_frames.length ? q.rejected_frames.join( ", " ) : "aucune" ) );
 		}
 
@@ -546,8 +566,22 @@ class SpectrumView extends VBox {
 		return new HBox( { cls: "sky-row", content: [ left, right ] } );
 	}
 
-	private plot( data: PageData, key: "guiding" | "frames", part: string ) {
-		const name = data.plots[key];
+	/** The star across the slit: values, then the cutout and profile plot. */
+	private slitPanel( data: PageData ): any[ ] {
+		if( data.plots.slit === undefined ) {
+			return [ new Label( { cls: "list-message", text: "Non disponible (page préparée avant ce panneau : commande --build-validation-data --apply)" } ) ];
+		}
+		const p = data.quality?.slit_placement;
+		const lines = p ? [
+			infoLine( "Étoile – fente", slitPlacementText( p ) ),
+			infoLine( "Mesuré", `étoile y ${p.star_y.toFixed( 2 )}, fente y ${p.slit_y.toFixed( 2 )}, `
+				+ `largeur ajustée ${p.fitted_width_px.toFixed( 1 )} px${p.slit_width_px ? ` (configurée ${p.slit_width_px} px)` : ""}` ),
+		] : [ ];
+		return [ ...lines, this.plot( data, "slit", "slit_plot" ) ];
+	}
+
+	private plot( data: PageData, key: "guiding" | "frames" | "slit", part: string ) {
+		const name = data.plots[key] ?? null;
 		return name
 			? new Image( { cls: `plot plot-${key}`, src: fileUrl( this.obsId, name ) } )
 			: this.unavailable( data, part );

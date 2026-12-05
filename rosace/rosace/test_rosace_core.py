@@ -748,6 +748,16 @@ class TestDatabase:
         row = await self._row(obs.id, "ambient_temp_c, camera_temp_c, focus_fwhm_px, slit_y_px, pier_side")
         assert row == (11.5, None, 2.4, None, "west")
 
+    async def test_record_star_in_the_slit(self):
+        ctx = self._make_ctx()
+        await db_insert_session(ctx)
+        obs = self._make_obs(ctx.session_id)
+        await db_insert_observation(obs, ctx.session_id)
+
+        await db_record_measurements(obs.id, {"slit_offset_y_px": 0.42, "slit_offset_percent": 20.5})
+
+        assert await self._row(obs.id, "slit_offset_y_px, slit_offset_percent") == (0.42, 20.5)
+
     async def test_last_failure(self):
         ctx = self._make_ctx()
         await db_insert_session(ctx)

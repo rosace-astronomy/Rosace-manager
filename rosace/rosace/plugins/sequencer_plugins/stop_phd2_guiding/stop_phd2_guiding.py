@@ -32,6 +32,14 @@ PHD2's GuideLog format by the PHD2 client (phd2/guide_log.py), to
 final_name(): the observation file's name plus the observation ID), under
 the shared key sequencer_data["guide_log_file"]. Never blocking: no section
 started during this observation, or a write error, is only a warning.
+
+On the same post-science image, measures where the star sat across the slit,
+on its light (slit_placement_helpers.measure_star_in_slit(): star and dark
+slit fitted together in the image): star_y, slit_y and their difference, also
+as a percentage of the slit's half-width (subplugin_params.guiding.
+slit_width_px; 0 = middle, +-100 = edge). Logged, kept in the casier
+(slit_placement) and in obs.measurements (slit_offset_y_px,
+slit_offset_percent). Never blocking either.
 """
 
 from __future__ import annotations
@@ -43,12 +51,15 @@ import asyncio
 import logging
 from pathlib import Path
 
+from astropy.io import fits
+
 from ....config import SUBPLUGIN_PARAMS
 from ....file_names import final_name
 from ....models import Observation
 from ...sub_plugin_base import SubPlugin
 from ..acquisition_helpers import capture_guide_image, slit_position, target_coord as target_position
 from ..plate_solve_helper import solve_wcs, world_to_pixel
+from ..slit_placement_helpers import measure_star_in_slit, percent_of_half_width
 
 log = logging.getLogger("spectro.subplugin.stop_phd2_guiding")
 
@@ -124,6 +135,11 @@ class StopPhd2GuidingPlugin(SubPlugin):
             ra_deg=target_coord.ra.deg, dec_deg=target_coord.dec.deg, target_name=queried_name,
             image_to_gui=True,
         )
+        casier = {"guide_image": image.name}
+        obs.sequencer_data["stop_phd2_guiding"] = casier
+        # On the star's light, independent of the plate solve below
+        await self._measure_slit_placement(obs, image, casier, queried_name, slit_x, slit_y, sampling_arcsec)
+
         await solve_wcs(str(image), sampling_arcsec=sampling_arcsec)
         x, y = world_to_pixel(str(image), target_coord)
         dx, dy = x - slit_x, y - slit_y
@@ -134,6 +150,33 @@ class StopPhd2GuidingPlugin(SubPlugin):
             f"dx={dx:.1f}px dy={dy:.1f}px ({residual_arcsec:.1f}\")"
         )
 
-        obs.sequencer_data["stop_phd2_guiding"] = {
-            "guide_image": image.name, "residual_arcsec": residual_arcsec,
-        }
+        casier["residual_arcsec"] = residual_arcsec
+
+    @staticmethod
+    async def _measure_slit_placement(
+        obs: Observation, image: Path, casier: dict, queried_name: str | None,
+        slit_x: float, slit_y: float, sampling_arcsec: float | None,
+    ) -> None:
+        """Star and slit measured on the image's light (the fit runs in a worker
+        thread, off the event loop); never raises."""
+        angle_deg = (obs.sequencer_data.get("slit_xy") or {}).get("angle_deg") or 0.0
+        try:
+            placement = await asyncio.to_thread(
+                lambda: measure_star_in_slit(fits.getdata(image), slit_x, slit_y, angle_deg))
+        except Exception as e:
+            log.warning(f"[STOP_PHD2_GUIDING] Star in the slit not measured for {queried_name} ({e})")
+            return
+        slit_width_px = SUBPLUGIN_PARAMS.get("guiding", {}).get("slit_width_px")
+        percent = percent_of_half_width(placement.dy_px, slit_width_px)
+        casier["slit_placement"] = placement.as_record()
+        obs.measurements["slit_offset_y_px"] = round(placement.dy_px, 2)
+        if percent is not None:
+            obs.measurements["slit_offset_percent"] = round(percent, 1)
+        arcsec = f" ({placement.dy_px * sampling_arcsec:+.1f}\")" if sampling_arcsec else ""
+        share = (f"{percent:+.0f}% of the half-width (slit {slit_width_px} px; fitted {placement.fitted_width_px:.1f} px)"
+                 if percent is not None else
+                 f"half-width not configured (fitted slit {placement.fitted_width_px:.1f} px)")
+        log.info(
+            f"[STOP_PHD2_GUIDING] Star in the slit for {queried_name}: star y={placement.star_y:.2f}, "
+            f"slit y={placement.slit_y:.2f} (measured), dy={placement.dy_px:+.2f}px{arcsec}, {share}"
+        )

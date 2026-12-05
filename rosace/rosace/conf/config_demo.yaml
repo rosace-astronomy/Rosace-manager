@@ -87,6 +87,11 @@ subplugin_params:
     sampling_arcsec: 2.69
     slit_x: 958
     slit_y: 529.3
+    # Width of the slit seen by the guiding camera (pixels), for the star's
+    # offset as a percentage of the half-width (stop_phd2_guiding, summary,
+    # BeSS validation page). 23 um slit: 4.1 px, the median width fitted on
+    # the post-science guide images of 2026-12-04.
+    slit_width_px: 4.1
 
   pointing_72ed:
     phase2_search_radius_deg: 1

@@ -3,10 +3,12 @@ Tests for the SUMMARY sub-plugin (SummaryPlugin), on a synthetic observation.
 Run: pytest plugins/reduction_plugins/summary/test_summary.py -v
 """
 
+import logging
 import re
 from datetime import datetime, timezone
 
 import numpy as np
+import pytest
 from astropy.io import fits
 
 import rosace.plugins.sequencer_plugins.acquisition_helpers as acquisition_helpers
@@ -15,6 +17,7 @@ from rosace.models import Observation, Target
 from rosace.phd2.guide_log import CSV_HEADER
 from rosace.plugins.reduction_plugins.summary import summary as module
 from rosace.plugins.reduction_plugins.summary.summary import SummaryPlugin, log_events
+from rosace.plugins.sequencer_plugins.test_slit_placement_helpers import SLIT_X, SLIT_Y, star_in_slit_image
 
 SUB = "Vega_0e37017f"
 WIDTH, HEIGHT = 300, 120
@@ -187,7 +190,8 @@ class TestQualityBand:
 
         assert module.quality_items(module.SummaryContext(obs)) == [("R = 630 at 6563 Å", True),
                                                                ("SNR: not measured", False),
-                                                               ("Guiding: not measured", False)]
+                                                               ("Guiding: not measured", False),
+                                                               ("In slit: not measured", False)]
 
     def test_signal_to_noise_ratios_from_the_final_header(self, tmp_path, monkeypatch):
         obs, session = _setup(tmp_path, monkeypatch)
@@ -198,20 +202,70 @@ class TestQualityBand:
 
         assert module.quality_items(module.SummaryContext(obs)) == [
             ("R = 630 at 6563 Å", True), ("SNR 78 (3750–7500 Å)", True), ("SNR 38 (6000–7000 Å)", True),
-            ("Guiding: not measured", False)]
+            ("Guiding: not measured", False), ("In slit: not measured", False)]
 
     def test_resolving_power_not_measured(self, tmp_path, monkeypatch):
         obs, _ = _setup(tmp_path, monkeypatch)
 
         assert module.quality_items(module.SummaryContext(obs)) == [("R: not measured", False),
                                                                ("SNR: not measured", False),
-                                                               ("Guiding: not measured", False)]
+                                                               ("Guiding: not measured", False),
+                                                               ("In slit: not measured", False)]
 
     def test_guiding_rms_from_the_final_header(self, tmp_path, monkeypatch):
         obs, session = _setup(tmp_path, monkeypatch)
         fits.setval(session / obs.reduction_data["final_spectrum"], "GUIDRMS", value=1.24)
 
-        assert module.quality_items(module.SummaryContext(obs))[-1] == ("Guiding RMS 1.24\"", True)
+        assert module.quality_items(module.SummaryContext(obs))[-2] == ("Guiding RMS 1.24\"", True)
+
+
+class TestSlitPlacement:
+    """The star across the slit on the post-science guide image."""
+
+    @staticmethod
+    def _star_in_slit(obs, session, monkeypatch):
+        fits.writeto(session / "GUIDING_Vega.fits", star_in_slit_image(star_y=80.6).astype(np.float32), overwrite=True)
+        guiding = dict(PARAMS["guiding"], slit_x=SLIT_X, slit_y=SLIT_Y, slit_width_px=4.0, sampling_arcsec=2.0)
+        params = dict(PARAMS, guiding=guiding)
+        monkeypatch.setattr(module, "SUBPLUGIN_PARAMS", params)
+        monkeypatch.setattr(acquisition_helpers, "SUBPLUGIN_PARAMS", params)
+
+    def test_quality_line_from_the_measurements(self, tmp_path, monkeypatch):
+        obs, _ = _setup(tmp_path, monkeypatch)
+        obs.measurements.update(slit_offset_y_px=0.42, slit_offset_percent=20.5)
+
+        assert module.quality_items(module.SummaryContext(obs))[-1] == ("In slit +0.42 px (+20 %)", True)
+
+    def test_measured_again_for_an_older_observation(self, tmp_path, monkeypatch):
+        obs, session = _setup(tmp_path, monkeypatch)
+        self._star_in_slit(obs, session, monkeypatch)
+        ctx = module.SummaryContext(obs)
+
+        values = module.slit_placement(ctx)[2]
+
+        assert values["dy_px"] == pytest.approx(0.6, abs=0.05)
+        assert values["percent"] == pytest.approx(30.0, abs=2.5)
+        assert values["dy_arcsec"] == pytest.approx(1.2, abs=0.1)
+        assert module.quality_items(ctx)[-1] == ("In slit +0.60 px (+30 %)", True)
+
+    def test_drawn_on_page_two(self, tmp_path, monkeypatch, caplog):
+        obs, session = _setup(tmp_path, monkeypatch)
+        self._star_in_slit(obs, session, monkeypatch)
+
+        figure = module.page_guiding(module.SummaryContext(obs))
+
+        texts = [t.get_text() for t in figure.texts]
+        assert "Star in the slit (measured)" in texts
+        assert any(t.startswith("Star - slit: +0.6") for t in texts)
+        assert "Star in the slit not available" not in caplog.text
+
+    def test_no_post_science_image(self, tmp_path, monkeypatch, caplog):
+        obs, _ = _setup(tmp_path, monkeypatch, with_guide=False)
+
+        with caplog.at_level(logging.WARNING):
+            module.page_guiding(module.SummaryContext(obs))
+
+        assert "Star in the slit not available" in caplog.text
 
 
 LOG = """2026-09-25 21:37:40 - WARNING - [CROP] warning of the previous observation's reduction
