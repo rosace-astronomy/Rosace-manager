@@ -1167,6 +1167,17 @@ class TestTargetsDB:
         assert star.name == "Deneb"
         assert star.id == sid
 
+    async def test_star_proper_motion_stored_and_read(self):
+        star = self._star("ProperMotionTestStar")
+        star.pmra, star.pmdec = 200.94, 286.23
+        sid = await star_insert(star)
+        read = await star_get(sid)
+        assert read.pmra == pytest.approx(200.94) and read.pmdec == pytest.approx(286.23)
+        read.pmra = None
+        await star_update(sid, read)
+        again = await star_get(sid)
+        assert again.pmra is None and again.pmdec == pytest.approx(286.23)
+
     async def test_star_get_nonexistent(self):
         star = await star_get(999999)
         assert star is None
@@ -1512,6 +1523,23 @@ class TestSimbad:
             result = await simbad_search("NGC 7662")
 
         assert result.name == "NGC  7662" and result.spectral_type is None
+
+    async def test_simbad_proper_motion(self):
+        """pmra/pmdec read from Simbad; a NULL one is None."""
+        metadata = SIMBAD_RESPONSE_VEGA["metadata"][:4] + [{"name": "pmra"}, {"name": "pmdec"}, {"name": "vmag"}]
+        for row, expected in (
+            (["* alf Lyr", 279.23473, 38.78369, "A0Va", 200.94, 286.23, 0.03], (200.94, 286.23)),
+            (["NGC  7662", 351.47, 42.54, None, None, None, 12.5], (None, None)),
+        ):
+            mock_resp = _mock_httpx_response({"metadata": metadata, "data": [row]})
+            with patch("rosace.simbad.httpx.AsyncClient") as MockClient:
+                instance = AsyncMock()
+                instance.get = AsyncMock(return_value=mock_resp)
+                instance.__aenter__ = AsyncMock(return_value=instance)
+                instance.__aexit__ = AsyncMock(return_value=False)
+                MockClient.return_value = instance
+                result = await simbad_search(row[0])
+            assert (result.pmra, result.pmdec) == expected
 
     async def test_simbad_network_error(self):
         """Raises SimbadQueryError on a network error."""

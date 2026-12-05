@@ -50,7 +50,6 @@ from pathlib import Path
 
 import yaml
 
-from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from matplotlib.figure import Figure
 
@@ -58,7 +57,7 @@ from ....config import DB_PATH
 from ....database import db_queue_bess_validation
 from ....file_names import validation_file_name
 from ....models import Observation, Target
-from ...sequencer_plugins.acquisition_helpers import slit_position
+from ...sequencer_plugins.acquisition_helpers import slit_position, target_coord
 from ...sequencer_plugins.plate_solve_helper import world_to_pixel
 from ...sub_plugin_base import SubPlugin
 from ..reduction_helpers import find_shared_input, spectrum_overlay
@@ -128,7 +127,8 @@ def _guide(ctx: SummaryContext) -> dict:
     target = ctx.obs.scheduler_data.get("target")
     star = None
     try:
-        star = [float(v) for v in world_to_pixel(str(path), SkyCoord(target.ra, target.dec, unit="deg"))]
+        # The star's position of the observation's date (proper motion applied)
+        star = [float(v) for v in world_to_pixel(str(path), target_coord(target, ctx.obs.created_at))]
     except Exception as error:
         log.warning(f"[bess_validation] Star position not available on {path.name}: {error}")
     return {

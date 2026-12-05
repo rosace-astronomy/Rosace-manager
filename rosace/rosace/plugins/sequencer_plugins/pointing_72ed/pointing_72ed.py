@@ -36,7 +36,7 @@ from astropy.io import fits
 from ....config import SUBPLUGIN_PARAMS
 from ....models import Observation
 from ...sub_plugin_base import SubPlugin
-from ..acquisition_helpers import capture_guide_image, slit_position
+from ..acquisition_helpers import capture_guide_image, slit_position, target_coord as target_position
 from ..guiding_chain_recovery import run_with_guiding_recovery
 from ..plate_solve_helper import PlateSolveError, solve_wcs, world_to_pixel
 
@@ -78,6 +78,20 @@ def _window_bounds(
     x0 = min(max(0, round(slit_x) - side_x // 2), width - side_x)
     y0 = min(max(0, round(slit_y) - side_y // 2), height - side_y)
     return x0, y0, x0 + side_x, y0 + side_y
+
+
+def _log_proper_motion(target, target_coord: SkyCoord, queried_name: str | None) -> None:
+    """One INFO line saying which proper motion was applied to the target's
+    catalogue position, and how far it moved the star since J2000."""
+    if target.pmra is None and target.pmdec is None:
+        log.info(f"[POINTING_72ED] No proper motion in the catalogue for {queried_name}: J2000 position used")
+        return
+    catalogue = SkyCoord(ra=target.ra, dec=target.dec, unit="deg", frame="icrs")
+    d_ra, d_dec = catalogue.spherical_offsets_to(target_coord)
+    log.info(
+        f"[POINTING_72ED] Proper motion for {queried_name}: {d_ra.arcsec:+.1f}\" RA, {d_dec.arcsec:+.1f}\" Dec "
+        f"since J2000 (pmRA* {target.pmra or 0.0:+.1f}, pmDec {target.pmdec or 0.0:+.1f} mas/yr)"
+    )
 
 
 async def _locate_target(
@@ -161,7 +175,10 @@ class Pointing72edPlugin(SubPlugin):
         slit_x, slit_y = slit_position(obs)
         slit_origin = obs.sequencer_data.get("slit_xy", {}).get("status", "default")
 
-        target_coord = SkyCoord(ra=target.ra, dec=target.dec, unit="deg", frame="icrs")
+        # The target's position of the day: its catalogue position (epoch J2000) moved by
+        # its proper motion -- what the star really is in tonight's image
+        target_coord = target_position(target)
+        _log_proper_motion(target, target_coord, queried_name)
         corrected_coord = SkyCoord(
             ra=slew_data["corrected_ra_deg"], dec=slew_data["corrected_dec_deg"], unit="deg", frame="icrs"
         )

@@ -8,6 +8,7 @@ import pytest
 
 from rosace.astro_math import (
     altitude_deg,
+    apply_proper_motion,
     angular_separation_deg,
     moon_equatorial_deg,
     moon_illuminated_fraction,
@@ -267,3 +268,51 @@ class TestSunAndMoon:
         assert state.distance_deg == pytest.approx(10 * math.cos(math.radians(moon_dec)), abs=0.1)
         assert state.illumination > 0.95
         assert state.altitude_deg == pytest.approx(altitude_deg(moon_ra, moon_dec, 45.0, 6.0, at))
+
+
+class TestApplyProperMotion:
+    """Linear proper motion from epoch J2000.0, checked against astropy's
+    rigorous apply_space_motion() (no distance: pure proper motion)."""
+
+    @staticmethod
+    def _astropy(ra, dec, pmra, pmdec, at):
+        import warnings
+        import astropy.units as u
+        from astropy.coordinates import SkyCoord
+        from astropy.time import Time
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            moved = SkyCoord(ra=ra * u.deg, dec=dec * u.deg, pm_ra_cosdec=pmra * u.mas / u.yr,
+                             pm_dec=pmdec * u.mas / u.yr, obstime=Time("J2000")).apply_space_motion(new_obstime=Time(at))
+        return moved
+
+    @pytest.mark.parametrize("name, ra, dec, pmra, pmdec", [
+        ("Vega", 279.23473479, 38.78368896, 200.94, 286.23),
+        ("Polaris", 37.95456067, 89.26410897, 44.48, -11.85),
+        ("HD 42818", 93.21456, 56.85544, 47.0, -111.0),
+    ])
+    def test_matches_astropy_within_10_mas(self, name, ra, dec, pmra, pmdec):
+        from astropy.coordinates import SkyCoord
+        at = datetime(2026, 12, 5, 20, 0, tzinfo=timezone.utc)
+        new_ra, new_dec = apply_proper_motion(ra, dec, pmra, pmdec, at)
+        expected = self._astropy(ra, dec, pmra, pmdec, at)
+        assert SkyCoord(new_ra, new_dec, unit="deg").separation(SkyCoord(expected.ra, expected.dec)).arcsec < 0.01
+
+    def test_vega_moved_about_9_arcsec_by_2026(self):
+        from astropy.coordinates import SkyCoord
+        ra, dec = 279.23473479, 38.78368896
+        new_ra, new_dec = apply_proper_motion(ra, dec, 200.94, 286.23, datetime(2026, 12, 5, tzinfo=timezone.utc))
+        assert SkyCoord(ra, dec, unit="deg").separation(SkyCoord(new_ra, new_dec, unit="deg")).arcsec == pytest.approx(9.4, abs=0.1)
+        assert new_dec > dec and new_ra > ra
+
+    def test_unknown_proper_motion_leaves_the_position(self):
+        at = datetime(2026, 12, 5, tzinfo=timezone.utc)
+        assert apply_proper_motion(10.0, 20.0, None, None, at) == (10.0, 20.0)
+
+    def test_at_j2000_nothing_moves(self):
+        at = datetime(2000, 1, 1, 12, 0, tzinfo=timezone.utc)
+        assert apply_proper_motion(10.0, 20.0, 500.0, -300.0, at) == pytest.approx((10.0, 20.0))
+
+    def test_ra_stays_in_range(self):
+        new_ra, _ = apply_proper_motion(359.99999, 0.0, 10000.0, 0.0, datetime(2026, 1, 1, tzinfo=timezone.utc))
+        assert 0 <= new_ra < 360

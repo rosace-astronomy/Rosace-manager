@@ -17,13 +17,15 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from astropy.coordinates import SkyCoord
 from astropy.io import fits
 
+from ...astro_math import apply_proper_motion
 from ...config import GUI_PREVIEW_DIR, SUBPLUGIN_PARAMS
 from ...file_names import safe_name
 from ...hardware.spectroscope import LightSource
 from ...image_broadcast import ws_image_broadcaster
-from ...models import Observation
+from ...models import Observation, Target
 from .guiding_chain_recovery import run_with_guiding_recovery
 
 ALLOWED_IMAGE_TYPES = {"STAR", "BIAS", "DARK", "FLAT", "CALIB", "GUIDING", "GUIDINGDARK", "WIDEFIELD"}
@@ -228,6 +230,16 @@ async def publish_guide_preview(
         _label_preview(hdul[0].header, obs)
         hdul.writeto(GUI_PREVIEW_DIR / "guidage.fits", overwrite=True)
     await ws_image_broadcaster.broadcast("guidage", source=source, overlay=overlay, kind=kind)
+
+
+def target_coord(target: Target, at: datetime | None = None) -> SkyCoord:
+    """The target's position (ICRS) at `at` (UTC, defaults to now): its
+    catalogue position (epoch J2000) moved by its proper motion
+    (target.pmra/pmdec, none known: the catalogue position). The one place
+    where a step that puts the star on the slit, or finds it on an image,
+    gets the target's position."""
+    ra, dec = apply_proper_motion(target.ra, target.dec, target.pmra, target.pmdec, at)
+    return SkyCoord(ra=ra, dec=dec, unit="deg", frame="icrs")
 
 
 def slit_position(obs: Observation) -> tuple[float, float]:

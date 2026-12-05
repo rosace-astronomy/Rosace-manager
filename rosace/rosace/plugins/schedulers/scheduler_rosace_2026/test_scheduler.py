@@ -96,7 +96,7 @@ class TestSchedulerPlugin:
         )
 
     async def test_selects_single_valid_target(self, tmp_path, monkeypatch):
-        sid = await star_insert(StarCreate(name="alf Lyr", ra=279.23, dec=38.78, magnitude_v=0.03))
+        sid = await star_insert(StarCreate(name="alf Lyr", ra=279.23, dec=38.78, magnitude_v=0.03, pmra=200.94, pmdec=286.23))
         pid = await program_insert(ProgramCreate(name="Be_stars"))
         await program_add_star(pid, sid, exposure_time=45.0)
         await star_add_alias(sid, "VegaSingleTargetTest")
@@ -109,6 +109,7 @@ class TestSchedulerPlugin:
         obs = await SchedulerPlugin().run(self._make_obs(session.session_id))
 
         assert obs.scheduler_data["target"].name == "alf Lyr"  # canonical name
+        assert (obs.scheduler_data["target"].pmra, obs.scheduler_data["target"].pmdec) == (200.94, 286.23)
         assert obs.scheduler_data["queried_name"] == "VegaSingleTargetTest"  # name as written in the file
         assert obs.scheduler_data["program"] == "Be_stars"
         assert obs.scheduler_data["exposure"].exposure_time == pytest.approx(45.0)

@@ -97,6 +97,13 @@ are listed, newest first. The reasons behind the changes are in
 
 ### Changed
 
+- Stars are placed in the slit at their position of the day: their proper
+  motion since 2000 (from Simbad, up to 9″ for Vega) is now applied when
+  putting the star on the slit, and when marking it on the guide images of
+  the summary and the Be validation page. `targets.db` gets two columns
+  (`pmra`, `pmdec`), filled from Simbad for existing stars by a one-off
+  script; stars imported from Simbad get them directly. The log says which
+  proper motion was applied to each observation.
 - The star is placed more precisely in the slit: the plate solve that puts
   it there (`pointing_72ed`) now works on a window of the guide image
   centred on the slit (`subplugin_params.pointing_72ed.solve_window_fraction`,

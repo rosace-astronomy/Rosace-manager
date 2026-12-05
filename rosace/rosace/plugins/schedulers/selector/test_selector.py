@@ -92,7 +92,7 @@ async def _program_with_stars(programs_dir, *star_names):
     program = f"prog_{_uid()}"
     pid = await program_insert(ProgramCreate(name=program))
     for i, name in enumerate(star_names):
-        sid = await star_insert(StarCreate(name=name, ra=10.0 * (i + 1), dec=20.0, magnitude_v=3.0))
+        sid = await star_insert(StarCreate(name=name, ra=10.0 * (i + 1), dec=20.0, magnitude_v=3.0, pmra=12.5, pmdec=-4.0))
         await program_add_star(pid, sid, exposure_time=60.0)
     _declare_program(programs_dir, program)
     return program
@@ -165,6 +165,7 @@ class TestContract:
         assert_scheduler_contract(obs)
         data = obs.scheduler_data
         assert data["target"].name == star and data["queried_name"] == star
+        assert (data["target"].pmra, data["target"].pmdec) == (12.5, -4.0)
         assert data["program"] == program and data["priority"] == 3
         assert data["proposed_by"] == "manual_list"
         assert data["estimated_duration_s"] == pytest.approx(5 * 60 + 300)

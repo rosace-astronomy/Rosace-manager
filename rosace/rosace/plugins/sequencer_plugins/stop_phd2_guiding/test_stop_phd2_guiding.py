@@ -236,3 +236,18 @@ class TestGuideLog:
         assert "guide_log_file" not in obs.sequencer_data
         assert "Guide log not written" in caplog.text
         assert "stop_phd2_guiding" in obs.sequencer_data
+
+
+class TestProperMotion:
+
+    async def test_target_position_of_the_day_is_used(self, mock_dependencies):
+        obs = _make_obs()
+        obs.scheduler_data["target"] = Target(name=TARGET_NAME, ra=TARGET_RA, dec=TARGET_DEC, pmra=200.94, pmdec=286.23)
+
+        await StopPhd2GuidingPlugin().execute(obs)
+
+        used = mock_dependencies["world_to_pixel"].call_args.args[1]
+        catalogue = SkyCoord(ra=TARGET_RA, dec=TARGET_DEC, unit="deg")
+        assert 9.0 < catalogue.separation(used).arcsec < 10.0
+        stamp = mock_dependencies["capture_guide_image"].await_args.kwargs
+        assert stamp["ra_deg"] == pytest.approx(used.ra.deg) and stamp["dec_deg"] == pytest.approx(used.dec.deg)

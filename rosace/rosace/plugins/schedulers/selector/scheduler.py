@@ -166,7 +166,7 @@ class SelectorPlugin:
 
         program, candidate, star, duration_s = best.program, best.candidate, best.star, best.duration_s
         obs.scheduler_data["target"] = Target(name=star.name, ra=star.ra, dec=star.dec,
-                                              magnitude_v=star.magnitude_v)
+                                              magnitude_v=star.magnitude_v, pmra=star.pmra, pmdec=star.pmdec)
         obs.scheduler_data["queried_name"] = candidate.queried_name
         obs.scheduler_data["program"] = candidate.program
         obs.scheduler_data["priority"] = candidate.priority

@@ -232,6 +232,7 @@ class SchedulerPlugin:
 
             obs.scheduler_data["target"] = Target(
                 name=star.name, ra=star.ra, dec=star.dec, magnitude_v=star.magnitude_v,
+                pmra=star.pmra, pmdec=star.pmdec,
             )
             obs.scheduler_data["queried_name"] = item["queried_name"]
             obs.scheduler_data["program"] = item["program"].name

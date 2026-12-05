@@ -42,6 +42,11 @@ class Target(BaseModel):
     ra: float = Field(..., ge=0, lt=360, description="Right ascension in degrees")
     dec: float = Field(..., ge=-90, le=90, description="Declination in degrees")
     magnitude_v: Optional[float] = None
+    # Catalogue proper motion (Simbad), mas/yr; pmra already multiplied by
+    # cos(Dec). ra/dec are the catalogue position at epoch J2000: the position
+    # of the day is acquisition_helpers.target_coord(). None: not known (0).
+    pmra: Optional[float] = None
+    pmdec: Optional[float] = None
 
 
 class ExposureConfig(BaseModel):

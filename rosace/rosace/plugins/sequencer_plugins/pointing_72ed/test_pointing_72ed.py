@@ -330,3 +330,26 @@ class TestPlateSolveMethod:
         assert calls[0].kwargs["tweak_order"] == 3
         assert not (mock_dependencies["image"].parent / "GUIDING_Vega_0_30s_20260813_120010_window.fits").exists()
         assert "full_order3 (no window configured" in caplog.text
+
+
+class TestProperMotion:
+
+    async def test_target_position_of_the_day_is_located(self, mock_dependencies, caplog):
+        obs = _make_obs()
+        obs.scheduler_data["target"] = Target(name=TARGET_NAME, ra=TARGET_RA, dec=TARGET_DEC, pmra=200.94, pmdec=286.23)
+        caplog.set_level("INFO", logger="spectro.subplugin.pointing_72ed")
+
+        await Pointing72edPlugin().execute(obs)
+
+        used = mock_dependencies["world_to_pixel"].call_args.args[1]
+        assert 9.0 < TARGET_COORD.separation(used).arcsec < 10.0
+        assert used.dec.deg > TARGET_DEC
+        assert "Proper motion for Vega: +5." in caplog.text and "pmRA* +200.9, pmDec +286.2 mas/yr" in caplog.text
+
+    async def test_no_proper_motion_logged_as_such(self, mock_dependencies, caplog):
+        obs = _make_obs()
+        caplog.set_level("INFO", logger="spectro.subplugin.pointing_72ed")
+
+        await Pointing72edPlugin().execute(obs)
+
+        assert "No proper motion in the catalogue for Vega: J2000 position used" in caplog.text

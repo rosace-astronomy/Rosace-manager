@@ -23,7 +23,9 @@ from rosace.plugins.sequencer_plugins.acquisition_helpers import (
     frame_kind,
     publish_guide_preview,
     slit_position,
+    target_coord,
 )
+from rosace.models import Target
 
 FIXED_TS = "20260807_143022"
 
@@ -721,3 +723,21 @@ class TestBuildFitsRootName:
         result = build_fits_root_name("BIAS", exposure_time=1)
 
         assert result.startswith(f"BIAS_1s_{before[:8]}")
+
+
+class TestTargetCoord:
+
+    def test_catalogue_position_moved_by_proper_motion(self):
+        target = Target(name="* alf Lyr", ra=279.23473479, dec=38.78368896, pmra=200.94, pmdec=286.23)
+        at = datetime(2026, 12, 5, 20, 0, tzinfo=timezone.utc)
+        coord = target_coord(target, at)
+        catalogue = target_coord(Target(name="x", ra=target.ra, dec=target.dec), at)
+        d_ra, d_dec = catalogue.spherical_offsets_to(coord)
+        years = 26.93
+        assert d_ra.to_value("mas") == pytest.approx(200.94 * years, rel=1e-3)
+        assert d_dec.to_value("mas") == pytest.approx(286.23 * years, rel=1e-3)
+        assert coord.frame.name == "icrs"
+
+    def test_no_proper_motion_is_the_catalogue_position(self):
+        coord = target_coord(Target(name="x", ra=10.0, dec=20.0))
+        assert (coord.ra.deg, coord.dec.deg) == pytest.approx((10.0, 20.0))

@@ -43,13 +43,11 @@ import asyncio
 import logging
 from pathlib import Path
 
-from astropy.coordinates import SkyCoord
-
 from ....config import SUBPLUGIN_PARAMS
 from ....file_names import final_name
 from ....models import Observation
 from ...sub_plugin_base import SubPlugin
-from ..acquisition_helpers import capture_guide_image, slit_position
+from ..acquisition_helpers import capture_guide_image, slit_position, target_coord as target_position
 from ..plate_solve_helper import solve_wcs, world_to_pixel
 
 log = logging.getLogger("spectro.subplugin.stop_phd2_guiding")
@@ -118,11 +116,12 @@ class StopPhd2GuidingPlugin(SubPlugin):
         sampling_arcsec = guiding_params.get("sampling_arcsec")
         # The slit in force for this observation: slit_xy's calculated position, or the default
         slit_x, slit_y = slit_position(obs)
-        target_coord = SkyCoord(ra=target.ra, dec=target.dec, unit="deg", frame="icrs")
+        # The target's position of the day (catalogue position moved by its proper motion)
+        target_coord = target_position(target)
 
         image = await capture_guide_image(
             obs, exposure_seconds,
-            ra_deg=target.ra, dec_deg=target.dec, target_name=queried_name,
+            ra_deg=target_coord.ra.deg, dec_deg=target_coord.dec.deg, target_name=queried_name,
             image_to_gui=True,
         )
         await solve_wcs(str(image), sampling_arcsec=sampling_arcsec)

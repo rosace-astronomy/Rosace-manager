@@ -4,7 +4,8 @@
 """
 Low-precision spherical-astronomy helpers: altitude above the horizon for an
 ICRS (RA, Dec) position, given a UTC date/time and an observer's site
-coordinates; positions of the Sun and the Moon, the Moon's phase and its
+coordinates; a star's position moved by its proper motion
+(apply_proper_motion()); positions of the Sun and the Moon, the Moon's phase and its
 distance to a target (end of the module).
 
 Pure math (Meeus' low-precision GMST formula + the standard spherical-
@@ -42,6 +43,31 @@ def julian_date(dt_utc: datetime) -> float:
     a = year // 100
     b = 2 - a + a // 4
     return int(365.25 * (year + 4716)) + int(30.6001 * (month + 1)) + day + b - 1524.5
+
+
+_J2000_JD = 2451545.0
+_MAS_PER_DEG = 3.6e6
+
+
+def apply_proper_motion(
+    ra_deg: float, dec_deg: float, pmra_mas_yr: float | None, pmdec_mas_yr: float | None,
+    at: datetime | None = None,
+) -> tuple[float, float]:
+    """Position (ICRS, degrees) at `at` (UTC, defaults to now) of a star whose
+    catalogue position (ra_deg, dec_deg) is at epoch J2000.0, moved linearly
+    by its proper motion: pmra_mas_yr is the motion in RA already multiplied
+    by cos(Dec), as Simbad gives it, pmdec_mas_yr the motion in Dec, both in
+    mas/yr; None counts as 0. No parallax, no radial velocity: their effect
+    over a few decades is far below a hundredth of an arcsecond for these
+    stars. Same frame (ICRS), only the epoch of the position changes."""
+    at = at or datetime.now(timezone.utc)
+    years = (julian_date(at) - _J2000_JD) / 365.25
+    dec = dec_deg + (pmdec_mas_yr or 0.0) * years / _MAS_PER_DEG
+    cos_dec = math.cos(math.radians(dec_deg))
+    ra = ra_deg
+    if cos_dec > 1e-9:
+        ra = (ra_deg + (pmra_mas_yr or 0.0) * years / _MAS_PER_DEG / cos_dec) % 360.0
+    return ra, dec
 
 
 def _greenwich_mean_sidereal_time_deg(dt_utc: datetime) -> float:

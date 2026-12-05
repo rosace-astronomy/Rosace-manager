@@ -27,6 +27,8 @@ SELECT
     ra,
     dec,
     sp_type,
+    pmra,
+    pmdec,
     allfluxes.V AS vmag
 FROM basic
 JOIN ident ON basic.oid = ident.oidref
@@ -138,4 +140,6 @@ async def simbad_search(name: str, servers: Optional[SimbadServers] = None) -> S
         dec=float(record["dec"]),
         magnitude_v=float(record["vmag"]) if record.get("vmag") is not None else None,
         spectral_type=(record.get("sp_type") or "").strip() or None,   # null for many nebulae
+        pmra=float(record["pmra"]) if record.get("pmra") is not None else None,
+        pmdec=float(record["pmdec"]) if record.get("pmdec") is not None else None,
     )

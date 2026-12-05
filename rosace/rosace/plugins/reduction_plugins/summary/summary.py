@@ -75,7 +75,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
-from astropy.coordinates import Angle, SkyCoord
+from astropy.coordinates import Angle
 from astropy.io import fits
 from astropy.time import Time, TimeDelta
 from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -90,7 +90,7 @@ from ....config import CONFIG_PATH, OBSERVATORY, SITE_ELEVATION_M, SITE_LATITUDE
 from ....models import Observation
 from ....phd2.guide_log import parse_guide_log, settled_frame
 from ....session_log_extractor import read_log_lines
-from ...sequencer_plugins.acquisition_helpers import slit_position
+from ...sequencer_plugins.acquisition_helpers import slit_position, target_coord
 from ...sequencer_plugins.plate_solve_helper import world_to_pixel
 from ...sequencer_plugins.slit_xy.slit_xy import measure_slit, parse_area, search_zone
 from ...sub_plugin_base import SubPlugin
@@ -290,7 +290,8 @@ def _draw_guide(figure: Figure, ctx: SummaryContext) -> None:
     target = ctx.obs.scheduler_data.get("target")
     star = None
     try:
-        star = world_to_pixel(str(path), SkyCoord(getattr(target, "ra"), getattr(target, "dec"), unit="deg"))
+        # The star's position of the observation's date (proper motion applied)
+        star = world_to_pixel(str(path), target_coord(target, ctx.obs.created_at))
     except Exception as error:
         log.warning(f"[SUMMARY] Star position not available on {path.name}: {error}")
     median = float(np.median(image))
