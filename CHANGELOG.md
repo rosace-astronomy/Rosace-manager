@@ -9,6 +9,14 @@ are listed, newest first. The reasons behind the changes are in
 
 ### Added
 
+- A night report, written at the end of every session into the night's
+  directory: `<date>_night_report.pdf`, in English. Thumbnails of the
+  night's final spectra (24 per page, marked « clouds » when the flux
+  dropped during the series), then a comment written automatically
+  (failures and their probable cause, clear and cloudy periods, the Moon,
+  anomalies found in the data), then the time budget, which no longer has a
+  PDF of its own (its CSV stays). `rosace --night-report DATE` writes it for
+  a past night.
 - The star's placement across the slit, measured on its light on the guide
   image taken after the science exposures: the star and the dark slit are
   fitted together, giving their offset in pixels and arcseconds and as a

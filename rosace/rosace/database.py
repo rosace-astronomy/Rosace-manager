@@ -6,7 +6,8 @@ SQLite access layer (aiosqlite) — sessions, observations, and per-stage status
 """
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import aiosqlite
 
@@ -864,6 +865,68 @@ async def db_get_night_time_data(session_dir: str) -> tuple[list[dict], list[dic
         ) as cur:
             measurements = {r["id"]: dict(r) for r in await cur.fetchall()}
     return sessions, segments, measurements
+
+
+async def db_get_night_session_dirs(night: str) -> list[str]:
+    """The session directories of the night `night` (YYYY-MM-DD, the date
+    their name starts with), as recorded in sessions."""
+    async with aiosqlite.connect(DB_PATH, timeout=30.0) as db:
+        async with db.execute(
+            "SELECT DISTINCT session_dir FROM sessions WHERE session_dir IS NOT NULL ORDER BY session_dir"
+        ) as cur:
+            dirs = [r[0] for r in await cur.fetchall()]
+    return [d for d in dirs if Path(d).name.startswith(f"{night}_")]
+
+
+async def db_get_night_report_data(session_dir: str, history_days: int = 30) -> dict:
+    """Everything the night report reads from rosace.db, for the night
+    session_dir belongs to: its sessions (oldest first), every observation
+    of them (time order, every column), each observation's final_spectrum
+    document, the science frames' flux (spectrum_flux), and the pointing
+    errors of the night and of the history_days before it. Read only."""
+    async with aiosqlite.connect(DB_PATH, timeout=30.0) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT * FROM sessions WHERE session_dir = ? ORDER BY started_at", (session_dir,)
+        ) as cur:
+            sessions = [dict(r) for r in await cur.fetchall()]
+        data = {"sessions": sessions, "observations": [], "documents": {}, "flux": {},
+                "pointing_errors": [], "pointing_history": []}
+        ids = [s["id"] for s in sessions]
+        if not ids:
+            return data
+        marks = ",".join("?" * len(ids))
+        async with db.execute(
+            f"SELECT * FROM observations WHERE session_id IN ({marks}) ORDER BY created_at", ids
+        ) as cur:
+            data["observations"] = [dict(r) for r in await cur.fetchall()]
+        obs_ids = [o["id"] for o in data["observations"]]
+        if obs_ids:
+            obs_marks = ",".join("?" * len(obs_ids))
+            async with db.execute(
+                f"SELECT observation_id, file FROM observation_documents "
+                f"WHERE name = 'final_spectrum' AND observation_id IN ({obs_marks})", obs_ids
+            ) as cur:
+                data["documents"] = {r["observation_id"]: r["file"] for r in await cur.fetchall()}
+            async with db.execute(
+                f"SELECT observation_id, exposure_s, total_adu, saturated FROM spectrum_flux "
+                f"WHERE observation_id IN ({obs_marks}) ORDER BY recorded_at", obs_ids
+            ) as cur:
+                for r in await cur.fetchall():
+                    data["flux"].setdefault(r["observation_id"], []).append(dict(r))
+            async with db.execute(
+                f"SELECT * FROM pointing_errors WHERE observation_id IN ({obs_marks}) ORDER BY recorded_at",
+                obs_ids
+            ) as cur:
+                data["pointing_errors"] = [dict(r) for r in await cur.fetchall()]
+        start = datetime.fromisoformat(sessions[0]["started_at"])
+        since = (start - timedelta(days=history_days)).isoformat()
+        async with db.execute(
+            "SELECT * FROM pointing_errors WHERE recorded_at >= ? AND recorded_at < ? ORDER BY recorded_at",
+            (since, sessions[0]["started_at"]),
+        ) as cur:
+            data["pointing_history"] = [dict(r) for r in await cur.fetchall()]
+    return data
 
 
 async def db_replace_night_time_budget(night: str, seconds: dict[str, float]) -> None:

@@ -38,7 +38,8 @@ SUBPLUGIN_FAMILIES = ("sequencer", "reduction", "sharing")
 
 # The tool options: they run, then exit, and never start the server.
 _TOOL_OPTIONS = ("check_config", "init_config", "create_admin", "list_subplugins", "list_programs",
-                 "purge_simulated", "purge_failed", "purge_demo", "build_validation_data", "horizon")
+                 "purge_simulated", "purge_failed", "purge_demo", "build_validation_data", "horizon",
+                 "night_report")
 _APPLY_OPTIONS = ("purge_simulated", "purge_failed", "purge_demo", "build_validation_data")
 
 _DESCRIPTION = """Start the Rosace server, or run one of the tool options below.
@@ -61,7 +62,7 @@ _EPILOG = (
 
 
 def _night(value: str) -> str:
-    """argparse type of --purge-failed: a YYYY-MM-DD date."""
+    """argparse type of --purge-failed and --night-report: a YYYY-MM-DD date."""
     from datetime import datetime
     try:
         datetime.strptime(value, "%Y-%m-%d")
@@ -195,6 +196,12 @@ def build_parser() -> argparse.ArgumentParser:
              "Refused while a session runs. Without --apply, only lists what would go",
     )
     exclusive.add_argument(
+        "--night-report", type=_night, metavar="DATE",
+        help="write again the report of one night (YYYY-MM-DD, the date of its "
+             "session directory): <date>_night_report.pdf in that directory -- "
+             "spectrum thumbnails, comment, time budget. Writes nothing else",
+    )
+    exclusive.add_argument(
         "--purge-demo", action="store_true",
         help="empty the demo's data directory (~/.rosace-demo) to start a fresh "
              "demo, keeping the replay dataset. Refused while a demo server runs. "
@@ -270,7 +277,7 @@ def main(argv: list[str] | None = None) -> None:
 def run_cli(argv: list[str], parser: argparse.ArgumentParser | None = None) -> argparse.Namespace:
     """Parses argv (sys.argv[1:]). A tool option (--check-config, --init-config,
     --create-admin, --list-subplugins, --list-programs, --purge-simulated, --purge-failed, --purge-demo,
-    --build-validation-data, --horizon) runs and exits the process, as do --help,
+    --build-validation-data, --horizon, --night-report) runs and exits the process, as do --help,
     --version and a usage error (exit 2); otherwise --demo-mode, --salon-mode
     or a config path set ROSACE_CONFIG where needed (--salon-mode also
     prepares the salon, exit 1 when it cannot), and the parsed options are
@@ -428,6 +435,17 @@ def run_cli(argv: list[str], parser: argparse.ArgumentParser | None = None) -> a
             sys.exit(0)
         print(report(purges))
         print("[OK] purged" if apply else "Dry run: nothing deleted (add --apply to delete)")
+        sys.exit(0)
+    elif tool == "night_report":
+        import asyncio
+        from rosace.night_report import rebuild_night_report
+        try:
+            paths = asyncio.run(rebuild_night_report(args.night_report))
+        except Exception as error:
+            print(f"[FAIL] {error}")
+            sys.exit(1)
+        for path in paths:
+            print(f"[OK] {path}")
         sys.exit(0)
     elif tool == "horizon":
         from rosace.horizon_check import check_horizon, parse_azimuths

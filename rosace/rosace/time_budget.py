@@ -16,11 +16,13 @@ measurements of its observations, then:
     after a crash) as between_sessions, so the sum is always the time from
     the night's first start to its last close -- nothing leaks;
   - writes one row per category into night_time_budget (rosace.db), and
-    <date>_time_budget.csv and .pdf into the night's directory.
+    <date>_time_budget.csv into the night's directory. Its page (key
+    numbers, pie chart, timeline) is drawn by draw_budget_page(), the last
+    page of the night report (night_report.py).
 
 The whole night is recomputed at every close, so a night with several
 sessions ends with one correct budget. Measurements are durations, not
-times: the budget is exact, but in the PDF's timeline the parts of a step
+times: the budget is exact, but in the page's timeline the parts of a step
 are drawn in a fixed order (slew, fine pointing, settling; exposure then
 readout), an approximation.
 
@@ -34,7 +36,6 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.figure import Figure
 
 from .database import db_get_night_time_data, db_replace_night_time_budget
@@ -215,8 +216,9 @@ def write_csv(path: Path, night: str, budget: NightBudget) -> None:
                 writer.writerow([night, name, label, round(value, 1), round(100 * value / budget.total, 2)])
 
 
-def write_pdf(path: Path, title: str, budget: NightBudget) -> None:
-    """One A4 portrait page: key numbers, pie chart, timeline. In the pie
+def draw_budget_page(fig: Figure, title: str, budget: NightBudget) -> None:
+    """Draws the budget on fig, an A4 portrait page: key numbers, pie chart,
+    timeline. In the pie
     chart, the categories under 1 % are grouped as "Other", except the three
     parts of pointing (slew, fine pointing, PHD2 settling)."""
     total = budget.total
@@ -235,7 +237,6 @@ def write_pdf(path: Path, title: str, budget: NightBudget) -> None:
 
     start, end = budget.segments[0].start, budget.segments[-1].end
     exposure = budget.seconds.get("science_exposure", 0.0)
-    fig = Figure(figsize=(8.27, 11.69))
     fig.text(0.08, 0.94, f"Time budget — night {title}", fontsize=16, weight="bold")
     lines = [
         ("Rosace active", f"{start:%Y-%m-%d %H:%M} → {end:%H:%M} UTC  ({_fmt_hm(total)})"),
@@ -268,14 +269,21 @@ def write_pdf(path: Path, title: str, budget: NightBudget) -> None:
     ax.set_xticks([t / 3600 for t in ticks])
     ax.set_xticklabels([(start + timedelta(seconds=t)).strftime("%H:%M") for t in ticks])
     ax.set_title("Timeline (UTC)", loc="left", fontsize=11)
-    with PdfPages(path) as pdf:
-        pdf.savefig(fig)
+
+
+async def load_night_budget(session_dir: str | Path) -> NightBudget | None:
+    """The budget of the night session_dir belongs to, computed from the
+    database without writing anything (a past night's report). None when the
+    night has no recorded time line."""
+    _, segments, measurements = await db_get_night_time_data(str(Path(session_dir)))
+    return compute_budget(segments, measurements) if segments else None
 
 
 async def build_night_budget(session_dir: str | Path) -> NightBudget | None:
-    """Ends the current session's time line, then computes, records and
-    writes the budget of the night `session_dir` belongs to. Returns None
-    when the night has no recorded time line."""
+    """Ends the current session's time line, then computes and records the
+    budget of the night `session_dir` belongs to (table and CSV), and returns
+    it for the night report. Returns None when the night has no recorded
+    time line."""
     await ledger.stop()
     session_dir = Path(session_dir)
     _, segments, measurements = await db_get_night_time_data(str(session_dir))
@@ -289,10 +297,9 @@ async def build_night_budget(session_dir: str | Path) -> NightBudget | None:
     night = session_dir.name[:10]
     await db_replace_night_time_budget(night, budget.seconds)
     write_csv(session_dir / f"{night}_time_budget.csv", night, budget)
-    write_pdf(session_dir / f"{night}_time_budget.pdf", session_dir.name, budget)
     exposure = budget.seconds.get("science_exposure", 0.0)
     log.info(f"[TIME_BUDGET] Night {night}: {_fmt_hm(budget.total)} active, shutter open "
              f"{_fmt_hm(exposure)} ({100 * exposure / budget.total:.1f} %), "
              f"{budget.successful_observations} successful observation(s), "
-             f"{budget.failed_observations} failed attempt(s) — {night}_time_budget.pdf")
+             f"{budget.failed_observations} failed attempt(s) — {night}_time_budget.csv")
     return budget

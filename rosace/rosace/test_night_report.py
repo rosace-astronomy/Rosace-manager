@@ -1,0 +1,195 @@
+"""Tests for night_report.py: the night report, written at CLOSE_SESSION."""
+
+import sqlite3
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import numpy as np
+import pytest
+import yaml
+from astropy.io import fits
+
+from rosace import database as db_mod
+from rosace.database import db_init
+from rosace.night_report import (Night, ObsInfo, analyse, build_night_report, failure_cause,
+                                 rebuild_night_report, write_pdf)
+
+T0 = datetime(2026, 12, 12, 18, 0, 0, tzinfo=timezone.utc)
+
+
+def _spectrum(path, unit="Angstrom", **cards):
+    h = fits.Header()
+    h["CRVAL1"], h["CDELT1"], h["CRPIX1"], h["CUNIT1"] = 3750.0, 3.5, 1.0, unit
+    for key, value in cards.items():
+        h[key] = value
+    wavelength = 3750.0 + 3.5 * np.arange(1000)
+    fits.writeto(path, np.exp(-((wavelength - 5000) / 2000) ** 2).astype(np.float32), h, overwrite=True)
+
+
+def _obs(minutes, status="success", name="Vega", error="", ratio=None, **row) -> ObsInfo:
+    created = T0 + timedelta(minutes=minutes)
+    info = ObsInfo(id=uuid.uuid4().hex[:8], name=name, program=row.pop("program", "A0V"), created=created,
+                   ended=created + timedelta(minutes=8), status=status, error=error, row=row)
+    info.flux_ratio = ratio
+    return info
+
+
+def _night(observations, tmp_path, sessions=None, log_lines=(), pointing=(), history=()) -> Night:
+    return Night(tmp_path / "2026-12-12_TestSite", sessions or [{"id": "s1", "status": "closed",
+                 "started_at": T0.isoformat()}], observations, list(pointing), list(history),
+                 list(log_lines), [], "s1")
+
+
+def test_failure_causes():
+    assert failure_cause("solve_wcs: no WCS solution for GUIDING_x.fits")[1] is True
+    assert failure_cause("PHD2: guiding failed to settle: timed-out")[0].startswith("PHD2")
+    assert failure_cause("expose(10) failed: Timeout while waiting for BLOB on QHY") == \
+        ("camera image not received", False)
+    assert failure_cause("something new")[0] == "other: something new"
+
+
+def test_failures_bursts_and_repeated_targets(tmp_path):
+    wcs = "solve_wcs: no WCS solution for X"
+    observations = [_obs(0, ratio=1.0)] + [_obs(10 + i, "failed", name="18 Ori", error=wcs) for i in range(3)] \
+        + [_obs(20, ratio=0.95), _obs(30, "failed", error="expose failed: BLOB")]
+    sessions = [{"id": "s0", "status": "running", "started_at": T0.isoformat()},
+                {"id": "s1", "status": "running", "started_at": T0.isoformat()}]
+    comments = analyse(_night(observations, tmp_path, sessions))
+    text = "\n".join(comments.failures)
+    assert "2 successful acquisition(s) out of 6 attempt(s); 4 failed." in text
+    assert "3 × no plate solution" in text and "1 × camera image not received" in text
+    assert "18:10–18:20 UT: 3 failures in a row" in text
+    assert "18 Ori (3×)" in text
+    # The session being closed is still running: only the other one is named.
+    assert "Session s0" in text and "Session s1" not in text
+
+
+def test_sky_periods_and_moon(tmp_path):
+    wcs = "solve_wcs: no WCS solution for X"
+    observations = [_obs(0, ratio=0.99, moon_illumination=0.1, moon_altitude_deg=20, moon_distance_deg=60),
+                    _obs(10, ratio=0.98, moon_illumination=0.12, moon_altitude_deg=-5, moon_distance_deg=90),
+                    _obs(60, "failed", error=wcs), _obs(70, ratio=0.5),
+                    _obs(200, ratio=1.0)]
+    sky = analyse(_night(observations, tmp_path)).sky
+    assert sky[0] == "Clear 18:00–18:18 UT (2 clean series)."
+    assert sky[1].startswith("Probably cloudy 19:00–19:18 UT (1 cloud-related failure(s), 1 series")
+    assert sky[2] == "Clear 21:20–21:28 UT (1 clean series)."
+    assert sky[3] == ("Moon: 10–12 % illuminated, above the horizon for 1 of 2 observations, "
+                      "closest 60° from a target.")
+
+
+def test_no_anomaly_on_a_clean_night(tmp_path):
+    clean = _obs(0, ratio=1.0)
+    clean.flux = np.ones(10)
+    assert analyse(_night([clean], tmp_path)).anomalies == []
+
+
+def test_success_without_final_spectrum_is_named(tmp_path):
+    anomalies = analyse(_night([_obs(0, ratio=1.0, name="NGC 7027")], tmp_path)).anomalies
+    assert anomalies == ["Successful acquisitions without a final spectrum (reduction failed, or not in the "
+                         "program's steps): NGC 7027 18:00."]
+
+
+def test_anomaly_rules(tmp_path):
+    observations = []
+    for i in range(3):
+        observations.append(_obs(i * 10, ratio=1.0, pier_side="east", slit_offset_y_px=-0.8,
+                                 slit_offset_percent=-40, focus_fwhm_px=2.0))
+    for i in range(3):
+        observations.append(_obs(100 + i * 10, ratio=1.0, pier_side="west", slit_offset_y_px=0.9,
+                                 slit_offset_percent=60 if i == 0 else 30, focus_fwhm_px=3.0))
+    first = observations[0]
+    first.saturated, first.frames = 2, 5
+    first.camera_target_c = -15.0
+    first.header = fits.Header()
+    for key, value in (("GUIDRMS", 2.0), ("GUIDMAXR", 1.0), ("GUIDMAXD", 6.0), ("BSS_ESRP", 400.0),
+                       ("BSS_ITRP", 600.0), ("SNR1", 12.0), ("CCD-TEMP", -10.0)):
+        first.header[key] = value
+    first.header["COMMENT"] = "Rejected (flux 20% of the brightest):STAR-3_1d.fits"
+    first.header["COMMENT"] = "8 reference lines, RMS 0.700 A (0.2 px); valid between 4158 and 7147 A."
+    errors = [{"mount_ra_deg": 10.0, "mount_dec_deg": 0.0, "solved_ra_deg": 10.2, "solved_dec_deg": 0.0}]
+    history = [{"mount_ra_deg": 10.0, "mount_dec_deg": 0.0, "solved_ra_deg": 10.02, "solved_dec_deg": 0.0}] * 5
+    lines = ["2026-12-12 18:01:00 - WARNING - [FOCUS] few stars",
+             "2026-12-12 18:02:00 - ERROR - [PLATE_SOLVE] failed",
+             "2026-12-12 18:03:00 - WARNING - [NIGHT_REPORT] ignored"]
+    anomalies = analyse(_night(observations, tmp_path, log_lines=lines, pointing=errors, history=history)).anomalies
+    text = "\n".join(anomalies)
+    assert "Saturated science frames: Vega 18:00 (2 of 5)" in text
+    assert "Frames rejected when stacking (flux too low): Vega 18:00 (1)" in text
+    assert "slit centre at the end of the exposures: Vega 19:40 (+60 %)" in text
+    assert "pier east -0.80 px (n=3), pier west +0.90 px (n=3)" in text
+    assert "Guiding RMS over 1.5″" in text
+    assert "FWHM drifted during the night: 2.00 px at the start, 3.00 px at the end" in text
+    assert "First-pointing error larger than usual: median 12.0′ tonight, 1.2′" in text
+    assert "Dispersion law less precise than usual (RMS): Vega 18:00 (0.700 A)" in text
+    assert "Resolving power" in text and "Signal-to-noise ratio under 20" in text
+    assert "Sensor more than 2 °C from its target: Vega 18:00 (-10.0 °C for -15 °C)" in text
+    assert "Log: 1 warning(s) (FOCUS 1); 1 error(s) (PLATE_SOLVE 1)." in text
+
+
+def test_pages_hold_at_most_24_thumbnails(tmp_path):
+    (tmp_path / "2026-12-12_TestSite").mkdir()
+    _spectrum(tmp_path / "s.fits")
+    data, header = fits.getdata(tmp_path / "s.fits", header=True)
+    observations = []
+    for i in range(25):
+        o = _obs(i * 10, ratio=1.0, program="Be_stars" if i % 2 else "A0V")
+        if i != 3:   # one without a final spectrum
+            o.header, o.flux = header, data.astype(float)
+            o.wavelength = 3750.0 + 3.5 * np.arange(data.size)
+        observations.append(o)
+    night = _night(observations, tmp_path)
+    pages = write_pdf(tmp_path / "report.pdf", night, analyse(night), None)
+    assert pages == 3   # 24 + 1 thumbnails, one comment page, no time budget
+    assert (tmp_path / "report.pdf").stat().st_size > 0
+
+
+async def test_build_night_report_from_the_database(tmp_path):
+    await db_init()
+    night_dir = tmp_path / "2026-12-12_TestSite"
+    night_dir.mkdir()
+    sid = uuid.uuid4().hex[:8]
+    _spectrum(night_dir / "declared.fits", SNR1=80.0)
+    _spectrum(night_dir / "old.fits")
+    (night_dir / "old.yaml").write_text(yaml.safe_dump(
+        {"reduction_data": {"final_spectrum": "old.fits"},
+         "session_data": {"camera_target_temperature_deg_c": -15}}))
+    (night_dir / f"20261212T180000_{sid}_session.log").write_text(
+        "2026-12-12 18:05:00 - WARNING - [SLIT_XY] slit not found\n")
+    rows = [  # id suffix, minutes, outcome, sequencer status, error, yaml
+        ("a", 0, "success", "done", None, None),
+        ("b", 10, "success", "done", None, "old.yaml"),
+        ("c", 20, "failed", "error", "solve_wcs: no WCS solution for X", None),
+    ]
+    with sqlite3.connect(db_mod.DB_PATH) as db:
+        db.execute("INSERT INTO sessions (id, started_at, closed_at, status, session_dir) "
+                   "VALUES (?, ?, ?, 'closed', ?)", (sid, T0.isoformat(), T0.isoformat(), str(night_dir)))
+        for suffix, minutes, outcome, status, error, yaml_file in rows:
+            created = (T0 + timedelta(minutes=minutes)).isoformat()
+            db.execute("INSERT INTO observations (id, session_id, target_name, queried_name, program_name, "
+                       "created_at, ended_at, outcome, sequencer_status, error_message, yaml_file) "
+                       "VALUES (?, ?, 'Vega', '* alf Lyr', 'A0V', ?, ?, ?, ?, ?, ?)",
+                       (sid + suffix, sid, created, created, outcome, status, error, yaml_file))
+        db.execute("INSERT INTO observation_documents (observation_id, name, file) "
+                   "VALUES (?, 'final_spectrum', 'declared.fits')", (sid + "a",))
+
+    path = (await rebuild_night_report("2026-12-12"))[-1]
+
+    assert path == night_dir / "2026-12-12_night_report.pdf" and path.stat().st_size > 0
+    from rosace.night_report import collect
+    night = await collect(night_dir)
+    by_id = {o.id: o for o in night.observations}
+    assert by_id[sid + "a"].name == "alf Lyr" and by_id[sid + "a"].header["SNR1"] == 80.0
+    assert by_id[sid + "b"].spectrum_file == "old.fits" and by_id[sid + "b"].flux is not None
+    assert by_id[sid + "b"].camera_target_c == -15
+    assert [o.status for o in night.observations] == ["success", "success", "failed"]
+    assert any("[SLIT_XY]" in line for line in night.log_lines)
+
+    # At CLOSE_SESSION: the current session's lines come from rosace.log instead.
+    await build_night_report(night_dir, None, sid, T0)
+
+
+async def test_rebuild_unknown_night(tmp_path):
+    await db_init()
+    with pytest.raises(RuntimeError, match="no session"):
+        await rebuild_night_report("1999-01-01")

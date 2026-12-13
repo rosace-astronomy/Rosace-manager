@@ -149,3 +149,29 @@ class TestCloseSessionPlugin:
         await CloseSessionPlugin().run(ctx)  # must not raise
 
         ctx.hardware["mount"].disconnect.assert_awaited_once()
+
+    async def test_night_report_gets_the_budget(self, monkeypatch, tmp_path):
+        budget = object()
+        build_budget = AsyncMock(return_value=budget)
+        build_report = AsyncMock()
+        monkeypatch.setattr("rosace.plugins.close_session.build_night_budget", build_budget)
+        monkeypatch.setattr("rosace.plugins.close_session.build_night_report", build_report)
+        ctx = SessionContext(site_name="St-Pancrasse", session_dir=str(tmp_path))
+
+        await CloseSessionPlugin().run(ctx)
+
+        build_budget.assert_awaited_once_with(str(tmp_path))
+        build_report.assert_awaited_once_with(str(tmp_path), budget, ctx.session_id, ctx.started_at)
+
+    async def test_night_report_written_without_budget_and_never_blocks(self, monkeypatch, tmp_path,
+                                                                     mock_extract_session_log):
+        build_report = AsyncMock(side_effect=RuntimeError("boom"))
+        monkeypatch.setattr("rosace.plugins.close_session.build_night_budget",
+                            AsyncMock(side_effect=RuntimeError("no budget")))
+        monkeypatch.setattr("rosace.plugins.close_session.build_night_report", build_report)
+        ctx = SessionContext(site_name="St-Pancrasse", session_dir=str(tmp_path))
+
+        await CloseSessionPlugin().run(ctx)  # must not raise
+
+        assert build_report.await_args.args[1] is None
+        mock_extract_session_log.assert_called_once_with(ctx)

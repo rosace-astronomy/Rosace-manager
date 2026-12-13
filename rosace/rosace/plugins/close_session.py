@@ -2,6 +2,7 @@ import asyncio
 import logging
 
 from ..models import SessionContext
+from ..night_report import build_night_report
 from ..session_log_extractor import extract_session_log
 from ..time_budget import build_night_budget
 from .camera_cooldown import deactivate_cooling_for_every_camera
@@ -36,14 +37,20 @@ class CloseSessionPlugin:
             except Exception as e:
                 log.error(f"[CLOSE_SESSION] Failed to disconnect '{device_name}': {e}")
 
-        # The night's time budget (time_budget.py): ends the session's time line,
-        # then table, CSV and PDF. Never blocks the close.
-        # Before the log extraction, so its summary line is in the session log.
+        # The night's time budget (time_budget.py: ends the session's time line,
+        # then table and CSV), then the night report (night_report.py: one PDF,
+        # thumbnails, comment and the budget's page). Never blocks the close.
+        # Before the log extraction, so their summary lines are in the session log.
         if ctx.session_dir:
+            budget = None
             try:
-                await build_night_budget(ctx.session_dir)
+                budget = await build_night_budget(ctx.session_dir)
             except Exception as e:
                 log.error(f"[CLOSE_SESSION] Failed to build the night's time budget: {e}")
+            try:
+                await build_night_report(ctx.session_dir, budget, ctx.session_id, ctx.started_at)
+            except Exception as e:
+                log.error(f"[CLOSE_SESSION] Failed to write the night report: {e}")
 
         # Makes the session directory self-contained for post-mortem diagnosis,
         # without digging through the global rotating log -- same posture as the

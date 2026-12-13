@@ -9,7 +9,9 @@ import pytest
 
 from rosace import database as db_mod
 from rosace.database import db_init
-from rosace.time_budget import build_night_budget, compute_budget
+from matplotlib.figure import Figure
+
+from rosace.time_budget import build_night_budget, compute_budget, draw_budget_page, load_night_budget
 
 T0 = datetime(2026, 11, 24, 18, 0, 0, tzinfo=timezone.utc)
 
@@ -89,7 +91,7 @@ def test_gap_between_two_sessions_is_counted():
     assert budget.total == pytest.approx(1400.0)
 
 
-async def test_build_night_budget_writes_table_csv_and_pdf(tmp_path):
+async def test_build_night_budget_writes_table_and_csv(tmp_path):
     await db_init()
     night_dir = tmp_path / "2026-11-24_TestSite"
     night_dir.mkdir()
@@ -117,7 +119,15 @@ async def test_build_night_budget_writes_table_csv_and_pdf(tmp_path):
     assert sum(rows.values()) == pytest.approx(1222.0)
     with open(night_dir / "2026-11-24_time_budget.csv", encoding="utf-8") as f:
         assert {r["category"] for r in csv.DictReader(f)} == set(rows)
-    assert (night_dir / "2026-11-24_time_budget.pdf").stat().st_size > 0
+    # No PDF of its own: the page is drawn in the night report.
+    assert not (night_dir / "2026-11-24_time_budget.pdf").exists()
+    fig = Figure(figsize=(8.27, 11.69))
+    draw_budget_page(fig, night_dir.name, budget)
+    assert fig.axes
+
+    # Read back without writing anything, for a past night's report.
+    loaded = await load_night_budget(night_dir)
+    assert loaded.total == pytest.approx(budget.total)
 
     # Computed again at the next close: rows replaced, not added.
     await build_night_budget(night_dir)
@@ -129,3 +139,4 @@ async def test_build_night_budget_writes_table_csv_and_pdf(tmp_path):
 async def test_build_night_budget_without_time_line_returns_none(tmp_path):
     await db_init()
     assert await build_night_budget(tmp_path / "2026-01-01_Nowhere") is None
+    assert await load_night_budget(tmp_path / "2026-01-01_Nowhere") is None

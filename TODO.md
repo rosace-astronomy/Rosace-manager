@@ -200,6 +200,11 @@ Claude peut le suggérer, jamais le faire lui-même.
 
 ## Petits items
 
+- [ ] Publier la version 0.2.0.0 (nouvelles fonctions depuis 0.1.0.0 :
+      placement dans la fente, `--horizon`, règle de la Lune, `A0V`, bilan
+      de temps, mode salon...) : `pyproject.toml`, section `[0.2.0.0]` du
+      CHANGELOG, `pip install -e`, tag `v0.2.0.0`, image Docker de démo sur
+      Codeberg (2026-12-06)
 - [ ] `rosace --horizon` : `view.html` ne s'ouvre pas dans Firefox installé
       en snap (refuse les dossiers cachés comme `~/.rosace`) ; ouvrir
       `last.png` avec la visionneuse d'images, ou écrire la page ailleurs

@@ -4,7 +4,8 @@ Writes the final 1D FITS spectrum, its header rebuilt with every keyword the BeS
 
 Input: crop_target_spectrum. Output: "<final name>.fits" in the session
 directory (reduction_helpers.final_name(): the observation file's name plus
-the observation ID), under the shared key final_spectrum. No casier.
+the observation ID), under the shared key final_spectrum, and declared as the
+observation's document final_spectrum (read by the night report). No casier.
 
 The header is rebuilt from scratch rather than cleaned: only the cards below
 are written, ASCII only, in English, so none of the camera's or the 2D
@@ -242,6 +243,7 @@ class WriteSpectrumPlugin(SubPlugin):
         name = f"{final_name(obs)}.fits"
         fits.writeto(session_dir / name, np.asarray(data, dtype=np.float32), h, overwrite=True)
         obs.reduction_data["final_spectrum"] = name
+        obs.documents["final_spectrum"] = name   # found by the night report
         log.info(f"[WRITE_SPECTRUM] Wrote {name} ({data.size} points, {len(h)} header cards)")
         try:
             await publish_spectrum_preview(obs, session_dir / name)

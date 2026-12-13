@@ -128,6 +128,7 @@ class TestWriteSpectrumPlugin:
 
         name = result.reduction_data["final_spectrum"]
         assert name == "20260925T213751_16_Peg_ba79e32c.fits"
+        assert result.documents["final_spectrum"] == name
         data, h = fits.getdata(tmp_path / name, header=True)
         assert data.size == 1080 and h["NAXIS"] == 1 and h["BITPIX"] == -32
         assert h["OBJNAME"] == "16 Peg" and h["RA"] == pytest.approx(328.265703) and h["EQUINOX"] == 2000.0
