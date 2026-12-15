@@ -152,6 +152,11 @@ subplugin_params:
   response:
     file: Vega_Object_C_RI.fit
 
+  atmosphere:
+    # Aerosol optical depth at 5500 A used to remove the atmospheric extinction;
+    # 0.08 goes with the 72ED instrumental response of 2026-12-15.
+    tau: 0.08
+
   scaling:
     wavelength_min: 6600
     wavelength_max: 6700

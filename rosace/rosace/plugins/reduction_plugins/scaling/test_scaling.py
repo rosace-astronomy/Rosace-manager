@@ -24,7 +24,7 @@ def _setup(tmp_path, monkeypatch, data, params):
     fits.writeto(tmp_path / SUB / "Vega_response.fits", np.asarray(data, dtype=np.float32), header)
     obs = Observation(id="0e37017f", created_at=datetime.now(timezone.utc), session_id="sess1234", obs_dir=str(tmp_path))
     obs.scheduler_data["queried_name"] = "Vega"
-    obs.reduction_data["response_target_spectrum"] = f"{SUB}/Vega_response.fits"
+    obs.reduction_data["atmosphere_target_spectrum"] = f"{SUB}/Vega_response.fits"
     monkeypatch.setattr(module, "SUBPLUGIN_PARAMS", {"scaling": params} if params is not None else {})
     return obs
 

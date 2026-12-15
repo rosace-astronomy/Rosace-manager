@@ -8,7 +8,7 @@ subplugin_params.scaling.wavelength_min / wavelength_max, in the spectrum's
 wavelength unit, and must lie entirely inside the spectrum; a zone outside
 it, or a mean level <= 0, is an error.
 
-Input: response_target_spectrum. Output: "<name>_scaled.fits" in the
+Input: atmosphere_target_spectrum. Output: "<name>_scaled.fits" in the
 intermediate directory, the header unchanged, under the shared key
 scaling_target_spectrum. No casier.
 """
@@ -54,7 +54,7 @@ class ScalingPlugin(SubPlugin):
             return data / level, header
 
         obs.reduction_data["scaling_target_spectrum"] = transform_spectrum(
-            obs, "response_target_spectrum", "scaled", scale
+            obs, "atmosphere_target_spectrum", "scaled", scale
         )
         log.info(f"[SCALING] Divided by {level:.6g}, the mean level in {low:g}-{high:g}")
         return obs

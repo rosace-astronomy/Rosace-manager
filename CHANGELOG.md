@@ -9,6 +9,12 @@ are listed, newest first. The reasons behind the changes are in
 
 ### Added
 
+- A reduction step `atmosphere`, after the instrumental response: it removes
+  the atmospheric extinction (Rayleigh, ozone, aerosols) at the observation's
+  air mass, so spectra taken low on the horizon keep their true colour. Its
+  aerosol depth is set in the configuration (`atmosphere.tau`, required by
+  the programs that run it). Goes with an instrumental response measured out
+  of the atmosphere.
 - A night report, written at the end of every session into the night's
   directory: `<date>_night_report.pdf`, in English. Thumbnails of the
   night's final spectra (24 per page, marked « clouds » when the flux

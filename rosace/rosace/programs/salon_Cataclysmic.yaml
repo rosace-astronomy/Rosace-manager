@@ -35,6 +35,7 @@ reduction:
   - guiding_stats       # Guiding RMS and largest error (PHD2 guide log, after settling), never blocking
   - lambda_calibration  # Law applied, constant wavelength step
   - response            # Instrumental response correction
+  - atmosphere          # Atmospheric extinction removed (Rayleigh, ozone, aerosols) at the air mass
   - scaling             # Division by the mean level in a wavelength zone (set to 1)
   - crop                # Wavelength bounds
   - write_spectrum      # Final 1D FITS with BeSS keywords

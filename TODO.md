@@ -314,3 +314,15 @@ Claude peut le suggérer, jamais le faire lui-même.
       spectrographe, fuite de lumière du module de calibration) ? Faut-il la
       retirer du flat dans l'étape master_flat ? Analyse :
       ~/ROSACE/analyses/reponse_instrumentale/doc/rapport_flats.md (2026-11-22)
+- [ ] Flat : ne s'en servir que pour les variations pixel à pixel (forme
+      spectrale portée par la RI). Les poses brutes montrent que la couleur
+      de la lampe de flat change : +13 % au-delà de la colonne 1000 les 12 et
+      14 décembre, sur les 5 poses de chaque série, absent des poses néon ;
+      cause inconnue. Ce soir la RI utilise la forme moyenne des flats de 4
+      nuits (2026-12-15)
+- [ ] Première pose de chaque série de flat 7 à 15 % plus faible (lampe qui
+      s'allume) : une pause après l'allumage, comme pour slit_xy (2026-12-15)
+- [ ] RA phase 2 : τ mesuré sur la première A0V de la nuit et gardé en base,
+      au lieu de τ = 0,08 fixe (2026-12-15)
+- [ ] Démo et mode salon sur la nouvelle RI (ils gardent la réponse Vega de
+      Demetra, désormais suivie de l'étape atmosphere) (2026-12-15)
