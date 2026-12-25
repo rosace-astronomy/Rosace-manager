@@ -99,6 +99,13 @@ subplugin_params:
     # solved, the whole image is solved with SIP order 3. none: whole image,
     # SIP order 3, directly.
     solve_window_fraction: 0.5
+    # Height (pixels) of a band centred on the nominal slit (guiding.slit_y)
+    # where PHD2 may not choose its guide star: PHD2 chooses in the image
+    # below or above it (the side with more stars first), so it never takes
+    # the target, still beside the slit, and drags it into the slit. Must
+    # cover how far the target can still be from the slit when PHD2 chooses.
+    # 0 or none: PHD2 chooses on the whole image.
+    phd2_exclusion_band_px: 60
 
   slit_xy:
     light_source: FLAT

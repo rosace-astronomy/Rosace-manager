@@ -48,6 +48,12 @@ class TestFakePhd2:
         assert await client.get_app_state() == "Guiding"
         assert await client.get_lock_position() == (501.0, 401.0)
 
+    async def test_guide_accepts_a_selection_rectangle(self, replay_bench, client):
+        """The rectangle is accepted and ignored: the recorded star is replayed."""
+        replay_bench.point_at(10.0, 50.0)
+        await client.start_guiding(roi=[0, 560, 1920, 640])
+        assert await client.get_lock_position() == (501.0, 401.0)
+
     async def test_lock_moved_by_rosace_is_kept_for_the_second_guide(self, replay_bench, client):
         replay_bench.point_at(10.0, 50.0)
         await client.start_guiding()

@@ -339,6 +339,19 @@ def _draw_guide(figure: Figure, ctx: SummaryContext) -> None:
         whole.add_patch(Polygon([(xa, ya - h), (xb, yb - h), (xb, yb + h), (xa, ya + h)], closed=True,
                                 fill=False, color="#27864a", lw=1.1))
     title = "measured slit boxed in green, " if segment is not None else ""
+    # Where PHD2 was allowed to choose its guide star, and where that star sat
+    # during the science exposures (pointing_72ed's casier; absent before
+    # 2026-12-24)
+    pointing = ctx.obs.sequencer_data.get("pointing_72ed") or {}
+    phd2_zone, phd2_star = pointing.get("phd2_zone"), pointing.get("phd2_lock_final")
+    if phd2_zone:
+        zx0, zy0, zx1, zy1 = phd2_zone
+        whole.add_patch(Rectangle((zx0 - 0.5, zy0 - 0.5), zx1 - zx0, zy1 - zy0, fill=False, color="#a0308f",
+                                  lw=1, ls="--"))
+        title += "PHD2 zone dashed in magenta, "
+    if phd2_star:
+        whole.plot(phd2_star[0], phd2_star[1], "o", mfc="none", color="#2471a3", ms=10, mew=1.3)
+        title += "PHD2 star in blue, "
     whole.set_title(f"Whole guide image ({title}zoomed area in orange)", fontsize=8.5)
     zoom = figure.add_axes((0.56, 0.70, 0.40, 0.20))
     # Stretched on the sky around the slit (median + ZOOM_STRETCH_SIGMA noise

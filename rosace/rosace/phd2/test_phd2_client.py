@@ -166,6 +166,19 @@ class TestStartGuiding:
 
         assert server.received[-1]["method"] == "guide"
         assert server.received[-1]["params"]["settle"] == SETTLE
+        assert "roi" not in server.received[-1]["params"]
+
+    async def test_passes_roi_as_integers(self, server, client):
+        async def on_guide(msg):
+            await server.push_event({"Event": "SettleDone", "Status": 0})
+            return 0
+
+        server.handlers["guide"] = on_guide
+        await client.connect()
+
+        await client.start_guiding(roi=[0, 559.0, 1920, 641])
+
+        assert server.received[-1]["params"]["roi"] == [0, 559, 1920, 641]
 
     async def test_raises_when_settle_done_reports_failure(self, server, client):
         async def on_guide(msg):

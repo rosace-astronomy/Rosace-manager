@@ -150,6 +150,29 @@ class TestSummaryPlugin:
         assert "FRIPON sky image not available" not in caplog.text
         assert "Wide-field image not available" not in caplog.text
 
+    def test_guide_page_shows_the_phd2_zone_and_star(self, tmp_path, monkeypatch):
+        from matplotlib.figure import Figure
+
+        obs, _ = _setup(tmp_path, monkeypatch)
+        obs.sequencer_data["pointing_72ed"] = {"phd2_zone": [0, 70, 120, 100], "phd2_lock_final": [60.0, 85.0]}
+        figure = Figure()
+
+        module._draw_guide(figure, module.SummaryContext(obs))
+
+        whole = figure.axes[0]
+        assert "PHD2 zone dashed in magenta" in whole.get_title()
+        assert "PHD2 star in blue" in whole.get_title()
+
+    def test_guide_page_without_phd2_zone(self, tmp_path, monkeypatch):
+        from matplotlib.figure import Figure
+
+        obs, _ = _setup(tmp_path, monkeypatch)
+        figure = Figure()
+
+        module._draw_guide(figure, module.SummaryContext(obs))
+
+        assert "PHD2" not in figure.axes[0].get_title()
+
     async def test_missing_guide_image_does_not_fail(self, tmp_path, monkeypatch, caplog):
         obs, session = _setup(tmp_path, monkeypatch, with_guide=False)
 

@@ -326,3 +326,10 @@ Claude peut le suggérer, jamais le faire lui-même.
       au lieu de τ = 0,08 fixe (2026-12-15)
 - [ ] Démo et mode salon sur la nouvelle RI (ils gardent la réponse Vega de
       Demetra, désormais suivie de l'étape atmosphere) (2026-12-15)
+- [ ] RA phase 2, choix des étoiles : en hiver, les 9 CALSPEC du programme
+      A0V ne couvrent que 66 à 68 % de la nuit noire à X ≤ 1,5 (trous en
+      soirée et après minuit). Compléter avec des CALSPEC vers 3 h–10 h
+      d'ascension droite (HD 93521, HD 37725 ? à vérifier dans le catalogue)
+      et/ou utiliser les A0V dont le rougissement est déjà mesuré ; le
+      planificateur a0v_scheduler devra préférer ces étoiles pour la première
+      de la nuit (2026-12-15)

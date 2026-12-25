@@ -181,6 +181,8 @@ class FakePhd2Server:
                 raise ValueError("pixel scale unknown (no recorded guide log)")
             return section.pixel_scale
         if method in ("guide", "find_star"):
+            # A "roi" (selection rectangle) is accepted and ignored: the star PHD2 locked on
+            # during the recorded observation is replayed, wherever it was.
             if not self.equipment_connected:
                 raise ValueError("all equipment must be connected first")
             if self.lock_position is None:

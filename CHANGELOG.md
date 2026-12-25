@@ -9,6 +9,13 @@ are listed, newest first. The reasons behind the changes are in
 
 ### Added
 
+- PHD2 no longer chooses its guide star near the slit: it chooses either
+  below or above a band around the slit (60 px high,
+  `subplugin_params.pointing_72ed.phd2_exclusion_band_px`; 0 = the whole
+  image as before), the side with more stars first. The zone and the star
+  PHD2 chose are shown on the « Guidage » panel and in the observation
+  summary.
+
 - A reduction step `atmosphere`, after the instrumental response: it removes
   the atmospheric extinction (Rayleigh, ozone, aerosols) at the observation's
   air mass, so spectra taken low on the horizon keep their true colour. Its

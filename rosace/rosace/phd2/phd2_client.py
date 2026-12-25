@@ -242,7 +242,7 @@ class Phd2Client:
 
     # ── Guiding ──────────────────────────────────────────────────────
 
-    async def start_guiding(self, recalibrate: bool | None = None) -> None:
+    async def start_guiding(self, recalibrate: bool | None = None, roi: list[int] | None = None) -> None:
         """Starts guiding and returns only once PHD2 confirms it has
         actually settled (SettleDone, Status==0) — by the time this
         returns, the target is locked within the configured pixel/time
@@ -258,7 +258,14 @@ class Phd2Client:
         equipment must be connected first" until reconnected by hand. This
         is the one place that failure actually bites, so it's the one
         place that checks and repairs it -- no background polling, no
-        change needed anywhere else (pointing_72ed.py included)."""
+        change needed anywhere else (pointing_72ed.py included).
+
+        roi ([x, y, width, height], integer pixels) confines PHD2's
+        automatic guide-star selection -- secondary stars of its
+        multi-star mode included -- to that rectangle. Only used when PHD2
+        selects a star, i.e. when capture is not already running; a
+        rectangle without any usable star makes settling fail with PHD2's
+        "failed to find a suitable guide star"."""
         if recalibrate is None:
             recalibrate = self._do_calibration
 
@@ -269,7 +276,10 @@ class Phd2Client:
         settle_queue = self._subscribe("SettleDone")
         calibration_queue = self._subscribe("CalibrationFailed")
         try:
-            await self._call("guide", {"settle": self._settle, "recalibrate": recalibrate})
+            params: dict[str, Any] = {"settle": self._settle, "recalibrate": recalibrate}
+            if roi is not None:
+                params["roi"] = [int(v) for v in roi]
+            await self._call("guide", params)
 
             timeout = self._settle["timeout"] + _DEFAULT_CALL_TIMEOUT
             settle_task = asyncio.ensure_future(self._dequeue(settle_queue, timeout=None))

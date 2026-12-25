@@ -25,7 +25,9 @@ from rosace.models import Observation, Target
 from rosace.plugins.sequencer_plugins import acquisition_helpers
 from rosace.plugins.sequencer_plugins.pointing_72ed import pointing_72ed
 from rosace.plugins.sequencer_plugins.plate_solve_helper import PlateSolveError
-from rosace.plugins.sequencer_plugins.pointing_72ed.pointing_72ed import Pointing72edPlugin, _window_bounds
+from rosace.plugins.sequencer_plugins.pointing_72ed.pointing_72ed import (
+    Pointing72edPlugin, _count_stars, _guide_zones, _to_phd2_roi, _window_bounds,
+)
 
 TARGET_NAME = "* alf Lyr"
 QUERIED_NAME = "Vega"
@@ -86,10 +88,15 @@ def mock_dependencies(monkeypatch, tmp_path):
     }
     monkeypatch.setattr(pointing_72ed, "SUBPLUGIN_PARAMS", {"guiding": guiding})
     monkeypatch.setattr(pointing_72ed, "SOLVE_WINDOW_FRACTION", 0.5)
+    # Guide-star zones off by default here (the small test image has no room for
+    # them); TestGuideStarZones turns them on.
+    monkeypatch.setattr(pointing_72ed, "PHD2_EXCLUSION_BAND_PX", 0)
+    publish_mock = AsyncMock()
+    monkeypatch.setattr(pointing_72ed, "publish_guide_preview", publish_mock)
     monkeypatch.setattr(acquisition_helpers, "SUBPLUGIN_PARAMS", {"guiding": guiding})
     return {
         "capture_guide_image": capture_mock, "solve_wcs": solve_wcs_mock, "world_to_pixel": world_to_pixel_mock,
-        "image": image,
+        "image": image, "publish_guide_preview": publish_mock,
     }
 
 
@@ -142,7 +149,7 @@ class TestPointing72edPlugin:
         assert calls[0].kwargs["ra_deg"] == pytest.approx(CORRECTED_RA)
         assert calls[0].kwargs["dec_deg"] == pytest.approx(CORRECTED_DEC)
         assert calls[0].kwargs["target_name"] == QUERIED_NAME
-        assert calls[0].kwargs["image_to_gui"] is True
+        assert calls[0].kwargs["image_to_gui"] is False  # published by the step itself, with its overlay
 
     async def test_does_not_move_the_mount(self):
         obs = _make_obs()
@@ -224,7 +231,22 @@ class TestPointing72edPlugin:
         result = await Pointing72edPlugin().execute(obs)
 
         assert result is obs
-        assert obs.sequencer_data["pointing_72ed"] == {"guide_image": IMAGE_NAME, "solve_method": "window_order2"}
+        dx, dy = TARGET_PIXEL_X - SLIT_X, TARGET_PIXEL_Y - SLIT_Y
+        assert obs.sequencer_data["pointing_72ed"] == {
+            "guide_image": IMAGE_NAME, "solve_method": "window_order2",
+            "phd2_zone": None, "phd2_zone_side": None, "star_counts": None,
+            "phd2_lock_start": [LOCK_X, LOCK_Y], "phd2_lock_final": [LOCK_X - dx, LOCK_Y - dy],
+        }
+
+    async def test_without_zones_phd2_chooses_on_the_whole_image(self, mock_dependencies):
+        obs = _make_obs()
+
+        await Pointing72edPlugin().execute(obs)
+
+        first_call = obs.hardware["phd2"].start_guiding.await_args_list[0]
+        assert first_call.kwargs == {"roi": None}
+        overlay = mock_dependencies["publish_guide_preview"].await_args_list[-1].kwargs["overlay"]
+        assert overlay == {"star": [LOCK_X, LOCK_Y]}
 
     async def test_records_the_phd2_settling_time(self):
         """guiding_settle_s, for the night's time budget: both settles."""
@@ -353,3 +375,136 @@ class TestProperMotion:
         await Pointing72edPlugin().execute(obs)
 
         assert "No proper motion in the catalogue for Vega: J2000 position used" in caplog.text
+
+
+def _star_field(width: int, height: int, stars: list[tuple[int, int]], saturated: tuple[int, int] | None = None):
+    """A noisy background with small Gaussian stars at the given (x, y)."""
+    rng = np.random.default_rng(1)
+    data = rng.normal(1000.0, 10.0, (height, width))
+    yy, xx = np.mgrid[0:height, 0:width]
+    for x, y in stars:
+        data += 3000.0 * np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * 1.7 ** 2))
+    if saturated is not None:
+        x, y = saturated
+        data += 80000.0 * np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * 1.7 ** 2))
+    return data
+
+
+class TestGuideZoneGeometry:
+
+    def test_two_zones_around_the_nominal_slit_on_the_whole_width(self):
+        zones = _guide_zones(529.3, 60, 1920, 1200)
+
+        assert zones == {"below": [0, 0, 1920, 499], "above": [0, 560, 1920, 1200]}
+
+    def test_a_zone_too_low_for_phd2_is_left_out(self):
+        assert _guide_zones(40.0, 60, 1920, 1200) == {"above": [0, 70, 1920, 1200]}
+
+    def test_roi_is_x_y_width_height(self):
+        assert _to_phd2_roi([0, 560, 1920, 1200]) == [0, 560, 1920, 640]
+
+
+class TestCountStars:
+
+    def test_counts_each_zone_and_skips_saturated_and_edge_stars(self):
+        width, height = 200, 160
+        zones = _guide_zones(80.0, 20, width, height)  # below rows 0-69, above 90-159
+        stars = [(50, 30), (120, 40), (60, 120), (100, 110), (150, 130), (5, 130)]  # (5, 130): at the edge
+        data = _star_field(width, height, stars, saturated=(160, 30))
+
+        assert _count_stars(data, zones) == {"below": 2, "above": 3}
+
+
+class TestGuideStarZones:
+
+    WIDTH, HEIGHT = 200, 160
+    NOMINAL_SLIT_Y = 80.0
+
+    @pytest.fixture(autouse=True)
+    def zones_on(self, monkeypatch, mock_dependencies):
+        image = mock_dependencies["image"]
+        stars = [(50, 30), (60, 120), (100, 110), (150, 130)]  # 1 below, 3 above
+        header = fits.getheader(image)
+        fits.writeto(image, _star_field(self.WIDTH, self.HEIGHT, stars).astype(np.uint16), header, overwrite=True)
+        monkeypatch.setattr(pointing_72ed, "PHD2_EXCLUSION_BAND_PX", 20)
+        guiding = {
+            "exposure_seconds": EXPOSURE_SECONDS, "sampling_arcsec": SAMPLING_ARCSEC,
+            "slit_x": SLIT_X, "slit_y": self.NOMINAL_SLIT_Y,
+        }
+        monkeypatch.setattr(pointing_72ed, "SUBPLUGIN_PARAMS", {"guiding": guiding})
+        monkeypatch.setattr(acquisition_helpers, "SUBPLUGIN_PARAMS", {"guiding": guiding})
+
+    def _obs(self, lock=(60.0, 120.0)) -> Observation:
+        obs = _make_obs()
+        obs.hardware["phd2"].get_lock_position.return_value = lock
+        return obs
+
+    async def test_richer_zone_is_given_to_phd2(self, mock_dependencies, caplog):
+        obs = self._obs()
+
+        with caplog.at_level("INFO"):
+            await Pointing72edPlugin().execute(obs)
+
+        calls = obs.hardware["phd2"].start_guiding.await_args_list
+        assert calls[0].kwargs == {"roi": [0, 90, self.WIDTH, self.HEIGHT - 90]}
+        assert calls[1].kwargs == {}  # the refine settle selects nothing
+        assert "below 1 stars, above 3 stars" in caplog.text
+        data = obs.sequencer_data["pointing_72ed"]
+        assert data["phd2_zone"] == [0, 90, self.WIDTH, self.HEIGHT]
+        assert data["phd2_zone_side"] == "above"
+        assert data["star_counts"] == {"below": 1, "above": 3}
+
+    async def test_gui_shows_both_zones_then_the_zone_used_and_the_star(self, mock_dependencies):
+        obs = self._obs()
+
+        await Pointing72edPlugin().execute(obs)
+
+        overlays = [c.kwargs["overlay"] for c in mock_dependencies["publish_guide_preview"].await_args_list]
+        assert overlays[0] == {"zones": [[-0.5, -0.5, 199.5, 69.5], [-0.5, 89.5, 199.5, 159.5]]}
+        assert overlays[1] == {"star": [60.0, 120.0], "zone": [-0.5, 89.5, 199.5, 159.5]}
+
+    async def test_no_star_in_the_first_zone_tries_the_other(self, caplog):
+        obs = self._obs(lock=(50.0, 30.0))
+        phd2 = obs.hardware["phd2"]
+        phd2.start_guiding.side_effect = [
+            DeviceCommandError("PHD2: guiding failed to settle: failed to find a suitable guide star"), None, None,
+        ]
+
+        await Pointing72edPlugin().execute(obs)
+
+        calls = phd2.start_guiding.await_args_list
+        assert calls[0].kwargs["roi"] == [0, 90, self.WIDTH, self.HEIGHT - 90]
+        assert calls[1].kwargs["roi"] == [0, 0, self.WIDTH, 70]
+        phd2.stop_capture.assert_awaited_once()
+        assert obs.sequencer_data["pointing_72ed"]["phd2_zone_side"] == "below"
+        assert "found no guide star above the slit" in caplog.text
+
+    async def test_other_phd2_failures_are_not_retried_in_the_other_zone(self):
+        obs = self._obs()
+        obs.hardware["phd2"].start_guiding.side_effect = DeviceCommandError(
+            "PHD2: guiding failed to settle: star lost"
+        )
+
+        with pytest.raises(DeviceCommandError, match="star lost"):
+            await Pointing72edPlugin().execute(obs)
+
+        assert obs.hardware["phd2"].start_guiding.await_count == 1
+
+    async def test_no_star_in_either_zone_fails_the_step(self):
+        obs = self._obs()
+        obs.hardware["phd2"].start_guiding.side_effect = DeviceCommandError(
+            "PHD2: guiding failed to settle: failed to find a suitable guide star"
+        )
+
+        with pytest.raises(DeviceCommandError, match="suitable guide star"):
+            await Pointing72edPlugin().execute(obs)
+
+        assert obs.hardware["phd2"].start_guiding.await_count == 2
+
+    async def test_guide_star_outside_the_zone_is_a_warning(self, caplog):
+        obs = self._obs(lock=(100.0, 80.0))  # in the slit band
+
+        with caplog.at_level("WARNING"):
+            await Pointing72edPlugin().execute(obs)
+
+        assert "is outside the zone given to PHD2" in caplog.text
