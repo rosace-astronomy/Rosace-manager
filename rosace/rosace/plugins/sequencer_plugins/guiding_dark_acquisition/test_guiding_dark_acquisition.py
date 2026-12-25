@@ -205,6 +205,27 @@ class TestGuidingDarkAcquisitionPlugin:
         median_data = fits.getdata(session_dir / casier["median_dark_file"])
         assert (median_data == 100).all()
 
+    async def test_camera_origin_stamps_the_environment_into_the_median(self, tmp_path):
+        from rosace.hardware.environment import EnvironmentReading
+        session_dir = tmp_path / "session"
+        session_dir.mkdir()
+        camera = AsyncMock()
+        width, height = FRAME_SIZE
+        fake_image = MagicMock()
+        fake_image.__getitem__.return_value.data = np.full((height, width), 100, dtype=np.uint16)
+        camera.expose.return_value = fake_image
+        fake_image.writeto.side_effect = lambda path, overwrite=True: fits.PrimaryHDU(
+            fake_image.__getitem__.return_value.data, header=fits.Header({"EXPTIME": EXPOSURE_SECONDS}),
+        ).writeto(path, overwrite=overwrite)
+        obs = _make_obs(session_dir, camera=camera)
+        obs.hardware["environment"] = AsyncMock()
+        obs.hardware["environment"].read.return_value = EnvironmentReading(12.5, 60.0, 4.9)
+
+        result = await GuidingDarkAcquisitionPlugin().execute(obs)
+
+        header = fits.getheader(session_dir / result.sequencer_data["guiding_dark_acquisition"]["median_dark_file"])
+        assert (header["ENV-TEMP"], header["ENV-HUM"], header["ENV-DEWP"]) == (12.5, 60.0, 4.9)
+
     async def test_synthetic_origin_when_spectroscope_cannot_obstruct_light(self, tmp_path):
         """obstructs_light: false (SpectroscopePlaceholder on the simulator
         profile) -- an all-zero placeholder dark is written instead of

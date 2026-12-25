@@ -741,3 +741,58 @@ class TestTargetCoord:
     def test_no_proper_motion_is_the_catalogue_position(self):
         coord = target_coord(Target(name="x", ra=10.0, dec=20.0))
         assert (coord.ra.deg, coord.dec.deg) == pytest.approx((10.0, 20.0))
+
+
+class TestEnvironmentStamping:
+    """read_environment() and the ENV-* cards capture_guide_image() stamps."""
+
+    @staticmethod
+    def _sensor(temperature=13.02, humidity=42.87, dewpoint=0.69, error=None):
+        from rosace.hardware.environment import EnvironmentReading
+        sensor = AsyncMock()
+        if error:
+            sensor.read.side_effect = error
+        else:
+            sensor.read.return_value = EnvironmentReading(temperature, humidity, dewpoint)
+        return sensor
+
+    async def test_cards_stamped_in_raw_and_corrected_images(self, tmp_path, freeze_fits_timestamp):
+        obs = _make_obs(tmp_path)
+        obs.hardware["environment"] = self._sensor()
+        obs.hardware["guiding_camera"].expose.return_value = _fake_image()
+
+        corrected = await capture_guide_image(obs, 0.3)
+
+        for path in (corrected, tmp_path / f"GUIDING_RAW_0_30s_{FIXED_TS}.fits"):
+            header = fits.getheader(path)
+            assert header["ENV-TEMP"] == 13.02 and header["ENV-HUM"] == 42.87 and header["ENV-DEWP"] == 0.69
+            assert header.comments["ENV-TEMP"].endswith("stamped by Rosace")
+
+    async def test_no_sensor_no_cards(self, tmp_path):
+        obs = _make_obs(tmp_path)
+        obs.hardware["guiding_camera"].expose.return_value = _fake_image()
+
+        header = fits.getheader(await capture_guide_image(obs, 0.3))
+
+        assert "ENV-TEMP" not in header
+
+    async def test_failed_reading_is_a_warning_and_the_image_is_kept(self, tmp_path, caplog):
+        obs = _make_obs(tmp_path)
+        obs.hardware["environment"] = self._sensor(error=DeviceCommandError("read() failed: timeout"))
+        obs.hardware["guiding_camera"].expose.return_value = _fake_image()
+
+        path = await capture_guide_image(obs, 0.3)
+
+        assert path.exists() and "ENV-TEMP" not in fits.getheader(path)
+        assert "Could not read the environment sensor" in caplog.text
+
+    async def test_missing_value_is_not_stamped(self, tmp_path):
+        obs = _make_obs(tmp_path)
+        obs.hardware["environment"] = self._sensor(humidity=None)
+
+        environment = await acquisition_helpers.read_environment(obs)
+        header = fits.Header()
+        acquisition_helpers.stamp_environment(header, environment)
+
+        assert environment == {"temperature_c": 13.02, "humidity_percent": None, "dewpoint_c": 0.69}
+        assert "ENV-HUM" not in header and header["ENV-DEWP"] == 0.69

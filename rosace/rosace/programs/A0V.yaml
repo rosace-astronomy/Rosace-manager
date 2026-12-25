@@ -55,6 +55,7 @@ reduction:
   - dispersion_law      # Pixel-to-wavelength law of the lamp series (reused if already computed)
   - snr                 # Signal-to-noise ratio (DER_SNR) of the stacked spectrum, per wavelength zone, never blocking
   - guiding_stats       # Guiding RMS and largest error (PHD2 guide log, after settling), never blocking
+  - sky_background      # Sky background level on the guide images (after settle, end), never blocking
   - lambda_calibration  # Law applied, constant wavelength step (the spectrum the response measurement reads)
   - response            # Instrumental response correction
   - atmosphere          # Atmospheric extinction removed (Rayleigh, ozone, aerosols) at the air mass

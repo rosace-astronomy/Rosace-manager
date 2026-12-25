@@ -330,3 +330,14 @@ Claude peut le suggérer, jamais le faire lui-même.
       mesures sur modèle A0V (couleur propre) et la comparaison avec CAMS.
       (2026-12-25)
 
+- [ ] Glissement du champ avant le verrouillage de PHD2 : `pointing_72ed`
+      calcule le déplacement du point visé sur une image prise avant le
+      démarrage du guidage, alors que PHD2 se verrouille quelques secondes plus
+      tard (monture non guidée entre les deux). Le 12-24, l'étoile de guidage
+      avait glissé de −0,19 px en vertical côté ouest (4 observations, toujours
+      négatif) et +0,05 px côté est : une partie de l'écart étoile–fente côté
+      ouest. À mesurer de nouveau sur une nuit avec plus d'observations côté
+      ouest ; si confirmé, reprendre une image une fois PHD2 verrouillé et
+      stabilisé, et y calculer le déplacement. (2026-12-25)
+
+- Fond de ciel (2026-12-25) : après quelques nuits avec le capteur du SM Pro (`ENV-TEMP` dans les darks et images de guidage), recalculer le coefficient de température du dark de guidage (0,14 ADU/s/°C, estimé avec `FOCUSTEM` sur 14 sessions) et comparer les deux températures. Remesurer le fond des nuits passées si utile (les images brutes sont gardées).

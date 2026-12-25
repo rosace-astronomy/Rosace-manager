@@ -31,6 +31,7 @@ sequencer:
   - spectro_light_source_to_sky  # Resets the spectroscope to SKY (safety at end of observation)
 reduction:
   - calculate_flux  # Flux of every raw science sub-exposure (casier + spectrum_flux table), never blocking
+  - sky_background  # Sky background level on the guide images (after settle, end), never blocking
   - export_demetra  # Demetra .obs.srl + ZIP export, in parallel with the chain above
 
 sharing: blank_share

@@ -68,6 +68,7 @@ interface PageData {
 		slit_placement?: SlitPlacement | null;	// absent from page data prepared before it existed
 		rejected_frames: string[];
 		frames: number;
+		sky_background?: SkyBackground | null;	// absent from page data prepared before it existed
 	} | null;
 	spectrum: { file: string, overlay: SpectrumOverlay | null };
 	guide: { file: string, overlay: ImageOverlay } | null;
@@ -213,6 +214,21 @@ function slitPlacementText( p: SlitPlacement ): string {
 	const arcsec = p.dy_arcsec !== null ? ` (${signed( p.dy_arcsec, 1 )}″)` : "";
 	const share = p.percent !== null ? `, ${signed( p.percent, 0 )} % de la demi-largeur` : "";
 	return `${signed( p.dy_px, 2 )} px${arcsec}${share}`;
+}
+
+/** The sky background on the guide images (sky_background step). */
+interface SkyBackground {
+	rate: number;				// ADU / s / arcsec²
+	ratio: number | null;
+	dmag: number | null;		// magnitudes against the perfect sky, + = brighter
+	reference: number | null;	// the perfect sky, ADU / s / arcsec²
+}
+
+function skyBackgroundText( s: SkyBackground ): string {
+	if( s.dmag === null || s.reference === null ) {
+		return `${s.rate.toFixed( 2 )} ADU/s/″²`;
+	}
+	return `${signed( s.dmag, 2 )} mag (${s.rate.toFixed( 2 )} ADU/s/″², ciel parfait ${s.reference})`;
 }
 
 /** One "label: value" line; a value not measured is shown in grey. */
@@ -504,6 +520,7 @@ class SpectrumView extends VBox {
 			quality.push( infoLine( "Écart étoile – fente", q.star_slit_offset_arcsec !== null ? arcsec( q.star_slit_offset_arcsec ) : null ) );
 			quality.push( infoLine( "Placement dans la fente", q.slit_placement ? slitPlacementText( q.slit_placement ) : null ) );
 			quality.push( infoLine( "Rejetées par stack", q.rejected_frames.length ? q.rejected_frames.join( ", " ) : "aucune" ) );
+			quality.push( infoLine( "Fond de ciel", q.sky_background ? skyBackgroundText( q.sky_background ) : null ) );
 		}
 
 		const decision: any[] = [ new Label( { cls: "info-label", text: "Décision" } ), statusChip( page.status ) ];

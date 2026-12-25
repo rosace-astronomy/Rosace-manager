@@ -68,6 +68,15 @@ class TestBuildValidationData:
                                       "Vega_wide_field.png", *data["plots"].values()}
         assert data["unavailable"] == {}
 
+    def test_sky_background_from_its_casier(self, tmp_path, monkeypatch):
+        obs, session = _setup(tmp_path, monkeypatch)
+        obs.reduction_data["sky_background"] = {"images": [], "rate": 4.476, "ratio": 11.78, "dmag": 2.678,
+                                                "reference": 0.38}
+
+        data = build_validation_data(obs)
+
+        assert data["quality"]["sky_background"] == {"rate": 4.476, "ratio": 11.78, "dmag": 2.678, "reference": 0.38}
+
     def test_missing_parts_never_raise(self, tmp_path, monkeypatch, caplog):
         obs, session = _setup(tmp_path, monkeypatch, with_guide=False)
 
@@ -79,6 +88,7 @@ class TestBuildValidationData:
         assert data["plots"]["frames"] == f"{FINAL}_validation_frames.png"
         assert data["plots"]["slit"] is None
         assert data["quality"]["slit_placement"] is None
+        assert data["quality"]["sky_background"] is None
         assert "no post-science guide image" in data["unavailable"]["slit_placement"]
         assert "guide not available" in caplog.text
 

@@ -56,6 +56,9 @@ from rosace.database import (
     db_insert_spectrum_flux,
     db_insert_aerosol_depth,
     db_get_aerosol_depths,
+    db_insert_sky_background,
+    db_get_sky_backgrounds,
+    SKY_BACKGROUND_COLUMNS,
     db_get_night_report_data,
     db_queue_bess_validation,
     db_get_bess_validations,
@@ -938,6 +941,29 @@ class TestDatabase:
     async def test_aerosol_depth_names_a_missing_value(self):
         with pytest.raises(KeyError, match="session_id"):
             await db_insert_aerosol_depth({"observation_id": "x"})
+
+    async def test_sky_background_rows(self, tmp_path):
+        ctx = self._make_ctx()
+        ctx.session_dir = str(tmp_path / "2026-12-24_Site")
+        await db_insert_session(ctx)
+        obs = self._make_obs(ctx.session_id)
+        await db_insert_observation(obs, ctx.session_id)
+        base = {column: None for column in SKY_BACKGROUND_COLUMNS}
+        base.update(observation_id=obs.id, image="GUIDING_Vega.fits", rate_adu_s_arcsec2=0.42, noise_adu=22.8,
+                    mean_adu=30.4, exposure_s=10.0, sampling_arcsec=2.69, method_version=1)
+        await db_insert_sky_background({**base, "role": "after_settle", "measured_at": "2026-12-24T17:40:05+00:00"})
+        await db_insert_sky_background({**base, "role": "end", "measured_at": "2026-12-24T22:10:05+00:00",
+                                        "reference_rate": 0.38, "ratio": 1.105, "dmag": 0.108})
+
+        rows = await db_get_sky_backgrounds("2026-12-24T12:00:00+00:00", "2026-12-24T21:00:00+00:00")
+        assert [r["role"] for r in rows] == ["after_settle"] and rows[0]["dmag"] is None
+        data = await db_get_night_report_data(ctx.session_dir)
+        assert [r["role"] for r in data["sky_backgrounds"]] == ["after_settle", "end"]
+        assert data["sky_backgrounds"][1]["dmag"] == pytest.approx(0.108)
+
+    async def test_sky_background_names_a_missing_value(self):
+        with pytest.raises(KeyError, match="image"):
+            await db_insert_sky_background({"observation_id": "x"})
 
     async def test_bess_validation_list(self):
         """Queued spectra come back most recent session first, then by

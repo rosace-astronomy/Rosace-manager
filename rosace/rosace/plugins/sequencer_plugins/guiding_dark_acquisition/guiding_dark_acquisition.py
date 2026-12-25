@@ -65,7 +65,7 @@ from ....config import SUBPLUGIN_PARAMS
 from ....hardware.spectroscope import LightSource
 from ....models import Observation
 from ...sub_plugin_base import SubPlugin
-from ..acquisition_helpers import build_fits_root_name, capture_science_image
+from ..acquisition_helpers import build_fits_root_name, capture_science_image, read_environment, stamp_environment
 from ..dark_library_helpers import EXPOSURE_TIME_TOLERANCE_SECONDS, summarize_series_root_name
 
 log = logging.getLogger("spectro.subplugin.guiding_dark_acquisition")
@@ -154,6 +154,8 @@ class GuidingDarkAcquisitionPlugin(SubPlugin):
             else:
                 spectroscope = obs.hardware["spectroscope"]
                 await spectroscope.set_light_source(LightSource.DARK)
+                # The dark's temperature, for sky_background's temperature correction
+                environment = await read_environment(obs)
                 root_name = build_fits_root_name(
                     "GUIDINGDARK", exposure_time=exposure_time, num_exposures=GUIDING_DARK_COUNT,
                 )
@@ -173,6 +175,7 @@ class GuidingDarkAcquisitionPlugin(SubPlugin):
 
                 median_data, median_header = _median_combine(obs_dir, dark_files)
                 median_header["NCOMBINE"] = (len(dark_files), "Frames combined, stamped by Rosace")
+                stamp_environment(median_header, environment)
                 median_file = f"{root_name}_median.fits"
                 fits.writeto(obs_dir / median_file, median_data, median_header, overwrite=True)
                 origin = "camera"

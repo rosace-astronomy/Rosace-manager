@@ -58,6 +58,21 @@ class TestLoadProgrammeYaml:
         data = load_program_yaml("demo")
         assert isinstance(data["reduction"], list)
 
+    def test_72ed_programs_measure_the_sky_background(self):
+        """Every 72ED program that guides measures the sky background on its
+        guide images, before the summary when it has one."""
+        import yaml as _yaml
+        from rosace.plugins import pipeline_loader
+
+        for name in ("A0V", "Be_stars", "All_stars", "Cataclysmic", "PN"):
+            program = _yaml.safe_load((pipeline_loader.PROGRAMS_DIR / f"{name}.yaml").read_text())
+            reduction = program["reduction"]
+            assert "sky_background" in reduction, name
+            assert "stop_phd2_guiding" in program["sequencer"], name
+            if "summary" in reduction:
+                assert reduction.index("sky_background") < reduction.index("summary"), name
+            build_pipeline(reduction, "reduction")
+
     def test_raises_on_unknown_program(self):
         with pytest.raises(FileNotFoundError, match="not found"):
             load_program_yaml("nonexistent_program")

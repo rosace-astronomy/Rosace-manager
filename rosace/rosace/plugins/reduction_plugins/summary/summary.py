@@ -233,7 +233,21 @@ def quality_items(ctx: SummaryContext) -> list[tuple[str, bool]]:
     if aerosols:   # reference stars only (aerosol_depth step)
         error = f"± {aerosols['error']:.3f}" if aerosols["reference"] == "calspec" else "(template)"
         items.append((f"τ {aerosols['tau']:.3f} {error}", True))   # CAMS: on the sky page
+    items.extend(_sky_items(ctx))
     return items
+
+
+def _sky_items(ctx: SummaryContext) -> list[tuple[str, bool]]:
+    """The sky background on the guide images (sky_background step), in
+    magnitudes against the perfect sky, then the level and the perfect sky's
+    value (ADU / s / arcsec2) on a second line; the level alone without a
+    reference."""
+    sky = ctx.obs.reduction_data.get("sky_background")
+    if not sky:
+        return [("Sky: not measured", False)]
+    if sky.get("dmag") is None:
+        return [(f"Sky {sky['rate']:.2f} ADU/s/″²", True)]
+    return [(f"Sky {sky['dmag']:+.2f} mag", True), (f"{sky['rate']:.2f}, perfect sky {sky['reference']:g}", True)]
 
 
 def _placement_item(ctx: SummaryContext) -> tuple[str, bool]:

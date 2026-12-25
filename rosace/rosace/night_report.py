@@ -139,6 +139,7 @@ class Night:
     missing_logs: list[str]
     current_session_id: str | None = None
     aerosol_depths: list[dict] = field(default_factory=list)
+    sky_backgrounds: list[dict] = field(default_factory=list)
 
     @property
     def date(self) -> str:
@@ -268,7 +269,7 @@ async def collect(session_dir: str | Path, current_session_id: str | None = None
     lines, missing = _night_log_lines(directory, data["sessions"], current_session_id, since)
     return Night(directory, data["sessions"], observations, data["pointing_errors"],
                  data["pointing_history"], lines, missing, current_session_id,
-                 data.get("aerosol_depths", []))
+                 data.get("aerosol_depths", []), data.get("sky_backgrounds", []))
 
 
 # --- The comment ---------------------------------------------------------
@@ -367,7 +368,28 @@ def _sky_comments(night: Night) -> list[str]:
         cams = f", CAMS {r['cams_aod']:.2f}" if r.get("cams_aod") is not None else ""
         out.append(f"Aerosols {when} UT on {_display_name(r['star'])}: tau {r['tau']:.3f} ± {r['error']:.3f} "
                    f"({kind}, air mass {r['airmass']:.2f}), applied {r['tau_applied']:.3g}{cams}.")
+    sky_line = _sky_background_line(night.sky_backgrounds)
+    if sky_line:
+        out.append(sky_line)
     return out
+
+
+def _sky_background_line(rows: list[dict]) -> str | None:
+    """The sky background measured on the night's guide images (sky_background
+    table): median and range in magnitudes against the perfect sky, or in
+    ADU / s / arcsec2 when no image had an indicator."""
+    if not rows:
+        return None
+    with_mag = [r for r in rows if r.get("dmag") is not None]
+    if with_mag:
+        dmag = sorted(r["dmag"] for r in with_mag)
+        references = sorted({r["reference_rate"] for r in with_mag})
+        reference = "/".join(f"{v:g}" for v in references)
+        return (f"Sky background (guide images): median {statistics.median(dmag):+.2f} mag, from {dmag[0]:+.2f} "
+                f"to {dmag[-1]:+.2f} mag ({len(with_mag)} images; perfect sky {reference} ADU/s/arcsec²).")
+    rates = sorted(r["rate_adu_s_arcsec2"] for r in rows)
+    return (f"Sky background (guide images): median {statistics.median(rates):.2f} ADU/s/arcsec², "
+            f"from {rates[0]:.2f} to {rates[-1]:.2f} ({len(rows)} images; no perfect-sky reference).")
 
 
 def _header_value(o: ObsInfo, key: str) -> float | None:

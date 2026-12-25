@@ -34,7 +34,9 @@ from ....config import SITE_LATITUDE_DEG, SITE_LONGITUDE_DEG, SUBPLUGIN_PARAMS
 from ....hardware.spectroscope import LightSource
 from ....models import Observation
 from ...sub_plugin_base import SubPlugin
-from ..acquisition_helpers import build_fits_root_name, capture_science_image, compute_exposure_time_and_count
+from ..acquisition_helpers import (
+    build_fits_root_name, capture_science_image, compute_exposure_time_and_count, read_environment,
+)
 
 log = logging.getLogger("spectro.subplugin.star_spectra_acquisition")
 
@@ -50,8 +52,10 @@ MIN_EXPOSURE_COUNT = SUBPLUGIN_PARAMS.get("min_exposure_count", 5)
 
 async def _record_temperatures(obs: Observation, camera) -> None:
     """Records the ambient (focuser probe) and science-camera sensor
-    temperatures right before the science exposures, best effort: a reading
-    that fails is a warning, never a reason to lose the observation."""
+    temperatures, and the environment sensor's temperature, humidity and dew
+    point when the hardware profile has one, right before the science
+    exposures, best effort: a reading that fails is a warning, never a reason
+    to lose the observation."""
     sources = (("ambient_temp_c", obs.hardware.get("focuser")), ("camera_temp_c", camera))
     for name, device in sources:
         if device is None:
@@ -60,6 +64,11 @@ async def _record_temperatures(obs: Observation, camera) -> None:
             obs.measurements[name] = round(float(await device.get_temperature()), 2)
         except Exception as e:
             log.warning(f"[STAR_SPECTRA_ACQUISITION] Could not read {name}: {e}")
+    environment = await read_environment(obs)   # None without an environment sensor
+    for name, key in (("env_temp_c", "temperature_c"), ("env_humidity_percent", "humidity_percent"),
+                      ("env_dewpoint_c", "dewpoint_c")):
+        if environment and environment.get(key) is not None:
+            obs.measurements[name] = round(environment[key], 2)
 
 
 def _record_moon(obs: Observation) -> None:

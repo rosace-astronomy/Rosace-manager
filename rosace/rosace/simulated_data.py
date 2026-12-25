@@ -111,6 +111,8 @@ def _delete_rows(db_path: Path, session_ids: list[str]) -> None:
                     db.execute(f"DELETE FROM observation_documents WHERE observation_id IN {obs}", (sid,))
                 if "aerosol_depth" in tables:
                     db.execute(f"DELETE FROM aerosol_depth WHERE observation_id IN {obs}", (sid,))
+                if "sky_background" in tables:
+                    db.execute(f"DELETE FROM sky_background WHERE observation_id IN {obs}", (sid,))
                 db.execute("DELETE FROM observations WHERE session_id = ?", (sid,))
                 db.execute("DELETE FROM sessions WHERE id = ?", (sid,))
                 if "time_segments" in tables:

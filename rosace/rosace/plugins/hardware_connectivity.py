@@ -78,6 +78,7 @@ from ..config import HARDWARE_CONFIG_PATH, HARDWARE_CONNECT_TIMEOUT_SECONDS
 from ..hardware_indi.adapters.camera import CameraAdapter
 from ..hardware_indi.adapters.filter_wheel import FilterWheelAdapter
 from ..hardware_indi.adapters.focuser import FocuserAdapter
+from ..hardware_indi.adapters.environment import EnvironmentAdapter
 from ..hardware_indi.adapters.mount import MountAdapter
 from ..hardware_indi.adapters.spectroscope import SpectroscopeAdapter
 from ..hardware_indi.wrapper.indi_client import reset_shared_clients
@@ -91,6 +92,7 @@ _ADAPTERS_BY_ROLE = {
     "focuser": FocuserAdapter,
     "filter_wheel": FilterWheelAdapter,
     "spectroscope": SpectroscopeAdapter,
+    "environment": EnvironmentAdapter,
 }
 
 # Closed list of "plumbing" fields every device entry must declare, regardless

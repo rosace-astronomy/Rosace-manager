@@ -272,6 +272,19 @@ class TestTemperatures:
         assert obs.measurements["ambient_temp_c"] == 12.35
         assert obs.measurements["camera_temp_c"] == -10.04
 
+    async def test_records_the_environment_sensor(self, tmp_path):
+        from rosace.hardware.environment import EnvironmentReading
+        camera = AsyncMock()
+        camera.expose.return_value = MagicMock()
+        obs = _make_obs(obs_dir=tmp_path, exposure=ExposureConfig(exposure_time=1.0), camera=camera)
+        obs.hardware["environment"] = AsyncMock()
+        obs.hardware["environment"].read.return_value = EnvironmentReading(13.0235, 42.8687, None)
+
+        await StarSpectraAcquisitionPlugin().execute(obs)
+
+        assert obs.measurements["env_temp_c"] == 13.02 and obs.measurements["env_humidity_percent"] == 42.87
+        assert "env_dewpoint_c" not in obs.measurements
+
     async def test_records_the_moon(self, tmp_path, monkeypatch):
         from rosace.astro_math import MoonState
         seen = []

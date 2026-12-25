@@ -215,7 +215,8 @@ class TestQualityBand:
         assert module.quality_items(module.SummaryContext(obs)) == [("R = 630 at 6563 Å", True),
                                                                ("SNR: not measured", False),
                                                                ("Guiding: not measured", False),
-                                                               ("In slit: not measured", False)]
+                                                               ("In slit: not measured", False),
+                                                               ("Sky: not measured", False)]
 
     def test_signal_to_noise_ratios_from_the_final_header(self, tmp_path, monkeypatch):
         obs, session = _setup(tmp_path, monkeypatch)
@@ -226,7 +227,7 @@ class TestQualityBand:
 
         assert module.quality_items(module.SummaryContext(obs)) == [
             ("R = 630 at 6563 Å", True), ("SNR 78 (3750–7500 Å)", True), ("SNR 38 (6000–7000 Å)", True),
-            ("Guiding: not measured", False), ("In slit: not measured", False)]
+            ("Guiding: not measured", False), ("In slit: not measured", False), ("Sky: not measured", False)]
 
     def test_resolving_power_not_measured(self, tmp_path, monkeypatch):
         obs, _ = _setup(tmp_path, monkeypatch)
@@ -234,13 +235,35 @@ class TestQualityBand:
         assert module.quality_items(module.SummaryContext(obs)) == [("R: not measured", False),
                                                                ("SNR: not measured", False),
                                                                ("Guiding: not measured", False),
-                                                               ("In slit: not measured", False)]
+                                                               ("In slit: not measured", False),
+                                                               ("Sky: not measured", False)]
 
     def test_guiding_rms_from_the_final_header(self, tmp_path, monkeypatch):
         obs, session = _setup(tmp_path, monkeypatch)
         fits.setval(session / obs.reduction_data["final_spectrum"], "GUIDRMS", value=1.24)
 
-        assert module.quality_items(module.SummaryContext(obs))[-2] == ("Guiding RMS 1.24\"", True)
+        assert module.quality_items(module.SummaryContext(obs))[-3] == ("Guiding RMS 1.24\"", True)
+
+
+class TestSkyBackground:
+    """The sky background on the guide images: the last quality lines."""
+
+    def test_not_measured(self, tmp_path, monkeypatch):
+        obs, _ = _setup(tmp_path, monkeypatch)
+        assert module.quality_items(module.SummaryContext(obs))[-1] == ("Sky: not measured", False)
+
+    def test_magnitude_then_level_and_perfect_sky(self, tmp_path, monkeypatch):
+        obs, _ = _setup(tmp_path, monkeypatch)
+        obs.reduction_data["sky_background"] = {"images": [], "rate": 4.476, "ratio": 11.78, "dmag": 2.678,
+                                                "reference": 0.38}
+        assert module.quality_items(module.SummaryContext(obs))[-2:] == [
+            ("Sky +2.68 mag", True), ("4.48, perfect sky 0.38", True)]
+
+    def test_level_alone_without_reference(self, tmp_path, monkeypatch):
+        obs, _ = _setup(tmp_path, monkeypatch)
+        obs.reduction_data["sky_background"] = {"images": [], "rate": 0.421, "ratio": None, "dmag": None,
+                                                "reference": None}
+        assert module.quality_items(module.SummaryContext(obs))[-1] == ("Sky 0.42 ADU/s/″²", True)
 
 
 class TestAerosolDepth:
@@ -258,7 +281,7 @@ class TestAerosolDepth:
     def test_quality_line(self, tmp_path, monkeypatch, reference, text):
         obs, _ = _setup(tmp_path, monkeypatch)
         obs.reduction_data["aerosol_depth"] = dict(self.AEROSOLS, reference=reference)
-        assert module.quality_items(module.SummaryContext(obs))[-1] == (text, True)
+        assert (text, True) in module.quality_items(module.SummaryContext(obs))
 
     async def test_fit_drawn_on_the_sky_page(self, tmp_path, monkeypatch, caplog):
         obs, session = _setup(tmp_path, monkeypatch)
@@ -302,7 +325,7 @@ class TestSlitPlacement:
         obs, _ = _setup(tmp_path, monkeypatch)
         obs.measurements.update(slit_offset_y_px=0.42, slit_offset_percent=20.5)
 
-        assert module.quality_items(module.SummaryContext(obs))[-1] == ("In slit +0.42 px (+20 %)", True)
+        assert module.quality_items(module.SummaryContext(obs))[-2] == ("In slit +0.42 px (+20 %)", True)
 
     def test_measured_again_for_an_older_observation(self, tmp_path, monkeypatch):
         obs, session = _setup(tmp_path, monkeypatch)
@@ -314,7 +337,7 @@ class TestSlitPlacement:
         assert values["dy_px"] == pytest.approx(0.6, abs=0.05)
         assert values["percent"] == pytest.approx(30.0, abs=2.5)
         assert values["dy_arcsec"] == pytest.approx(1.2, abs=0.1)
-        assert module.quality_items(ctx)[-1] == ("In slit +0.60 px (+30 %)", True)
+        assert module.quality_items(ctx)[-2] == ("In slit +0.60 px (+30 %)", True)
 
     def test_drawn_on_page_two(self, tmp_path, monkeypatch, caplog):
         obs, session = _setup(tmp_path, monkeypatch)

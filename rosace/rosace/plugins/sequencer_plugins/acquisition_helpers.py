@@ -10,6 +10,7 @@ out logic that would otherwise be duplicated across sub-plugins.
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 import shutil
 from datetime import datetime, timezone
@@ -32,12 +33,49 @@ ALLOWED_IMAGE_TYPES = {"STAR", "BIAS", "DARK", "FLAT", "CALIB", "GUIDING", "GUID
 
 _TEMP_ALLOWED_TYPES = {"DARK", "BIAS"}
 
+log = logging.getLogger("spectro.subplugin.acquisition_helpers")
+
+# FITS cards of the environment sensor's values, stamped into the guide images
+# and the guiding dark (read back by the sky_background reduction step).
+ENVIRONMENT_CARDS = {
+    "temperature_c": ("ENV-TEMP", "Air temperature (C), stamped by Rosace"),
+    "humidity_percent": ("ENV-HUM", "Relative humidity (%), stamped by Rosace"),
+    "dewpoint_c": ("ENV-DEWP", "Dew point (C), stamped by Rosace"),
+}
+
 # STAR's target_name *replaces* the literal "STAR" prefix (e.g. "V831_Cas_...");
 # GUIDING's and WIDEFIELD's *follow* their literal prefix instead (e.g.
 # "GUIDING_Vega_...") -- kept as their own types, not folded into STAR, since
 # the image_type still needs to appear in the name (it's not itself the
 # science target's own file).
 _TARGET_NAME_APPEND_TYPES = {"GUIDING", "WIDEFIELD"}
+
+
+async def read_environment(obs: Observation) -> dict[str, float | None] | None:
+    """The environment sensor's values ({"temperature_c", "humidity_percent",
+    "dewpoint_c"}), when the hardware profile declares one (role environment,
+    device name "environment"), else None without a word. Best effort: a
+    reading that fails is a WARNING and None -- never a reason to lose an
+    image or an observation."""
+    sensor = obs.hardware.get("environment")
+    if sensor is None:
+        return None
+    try:
+        reading = await sensor.read()
+    except Exception as e:
+        log.warning(f"[ENVIRONMENT] Could not read the environment sensor: {e}")
+        return None
+    return {"temperature_c": reading.temperature_c, "humidity_percent": reading.humidity_percent,
+            "dewpoint_c": reading.dewpoint_c}
+
+
+def stamp_environment(header: fits.Header, environment: dict[str, float | None] | None) -> None:
+    """Writes the environment sensor's values into a FITS header (ENV-TEMP,
+    ENV-HUM, ENV-DEWP); nothing for a value that is None or no reading."""
+    for key, (card, comment) in ENVIRONMENT_CARDS.items():
+        value = (environment or {}).get(key)
+        if value is not None:
+            header[card] = (round(float(value), 2), comment)
 
 
 def _raw_variant_filename(filename: str) -> str:
@@ -122,6 +160,11 @@ async def capture_guide_image(
     that doesn't pass them keeps writing a plain, unstamped image,
     unchanged.
 
+    The environment sensor's values (read_environment(), right after the
+    exposure; nothing without a sensor in the hardware profile) are stamped
+    too, as ENV-TEMP/ENV-HUM/ENV-DEWP -- read back by the sky_background
+    reduction step to correct the dark for the temperature.
+
     Same expose()-then-writeto() pattern expose.py already uses for the
     science camera (see hardware/camera.py for the generic Camera contract).
     filename (the *corrected* file's name when subtract_dark=True, the raw
@@ -177,6 +220,7 @@ async def capture_guide_image(
         image[0].header["EQUINOX"] = (2000, "Equinox of RA and DEC above, stamped by Rosace")
     if target_name is not None:
         image[0].header["OBJECT"] = (target_name, "Queried name, stamped by Rosace")
+    stamp_environment(image[0].header, await read_environment(obs))
 
     raw_path = Path(obs.obs_dir) / _raw_variant_filename(filename)
     image.writeto(raw_path, overwrite=True)

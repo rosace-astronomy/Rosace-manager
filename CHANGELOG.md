@@ -17,6 +17,18 @@ are listed, newest first. The reasons behind the changes are in
 
 ### Added
 
+- The sky background is measured on every observation's guide images (new
+  `sky_background` reduction step, « Sky-level »): raw image minus guiding
+  dark, corrected for the temperature, in ADU/s/arcsec² and in magnitudes
+  above a perfect sky declared in the configuration
+  (`subplugin_params.sky_background`, with the camera setup it holds for).
+  Recorded in the database (`sky_background` table, with the Moon and the
+  Sun), shown in the observation summary, on the Be validation page and in
+  the night report.
+- An environment sensor (INDI weather interface, role `environment`) is read
+  at every guide image and guiding dark (`ENV-TEMP`, `ENV-HUM`, `ENV-DEWP`
+  header cards) and at every observation (`env_temp_c`,
+  `env_humidity_percent`, `env_dewpoint_c` measurements).
 - The aerosol optical depth τ is measured on every reference star of the
   A0V program (new `aerosol_depth` reduction step: against its CALSPEC
   spectrum, otherwise a typical A0V spectrum), recorded in the database

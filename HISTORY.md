@@ -1383,6 +1383,16 @@ PHD2 has no exclusion zone, but its `guide` RPC takes a selection rectangle (`ro
 
 Choices made with the user: the simplest geometry — the whole image minus a band of 60 rows around the nominal slit, giving a zone below and a zone above (reusing the plate-solve window, or `slit_xy`'s search zone, was considered and dropped for simplicity). The band must cover how far the target can still be from the slit when PHD2 chooses: over 123 past "Phase 2 residual" lines, vertical gap median 2 px, 90 % under 7 px, max 16 px, plus a star's radius. The zone with more stars on Rosace's own guide image goes first; the other is tried only on PHD2's "no star" error, not on other failures (a settle timeout under clouds would otherwise cost a second one). The zone and PHD2's star are shown on the "Guidage" panel and the summary. Done on a branch of its own, to be judged on the sky before merging.
 
+## 2026-12-25 — Sky background measured on the guide images
+
+*Relates to: "Sky background" in CLAUDE.md (`sky_background`, the `environment` role, the `ENV-*` header cards).*
+
+Study of the 1 360 guide images since the QHY arrived (2026-09-27, read-only, report `Fond_de_ciel_etude_v1.0.pdf` given to the user): a dark sky gives 0.38 ADU/s/arcsec² (28 ADU in 10 s, 10–90 % 0.25–0.50); a full Moon up multiplies it by about 9, the Sun at −15° by 2.3, thick clouds by 2–3 (they send the valley's light back); thin veils do not show. So the indicator only says the measured background level, never "clouded": transparency is the star's flux's job. Within one observation the level is stable (0.03 mag between the after-settle and end images).
+
+Measured on the raw image minus the guiding dark, in floating point, never on the saved corrected image: that one is clipped at 0 and quantized by 16 ADU (12-bit sensor), while a dark sky is two steps of it. Sigma-clipped mean rather than median for the same reason (a median of 16-ADU steps stays coarse). The uncooled guiding camera's dark grows by about 1.4 ADU/°C in 10 s (14 sessions, temperature from the first observation's focuser), up to 0.2 mag by the end of a night: corrected by a coefficient from the image's and the dark's temperatures. The QHY gives no `CCD-TEMP`; the driver writes the focuser's `FOCUSTEM` into every frame. The Stellarmate SM Pro's own sensor (INDI weather interface: temperature, humidity, dew point, no pressure) is now stamped too and preferred; both temperatures are kept, to compare the two sensors over time.
+
+One reference, declared with the camera setup it holds for (model, gain, offset, binning): another setup records the level without an indicator, so a hardware change cannot give a wrong number silently. The reference and the coefficient in force are stored with every row, so changing them never alters past measurements. A reduction step, so no telescope time.
+
 ## 2026-12-25 — Star placement in the slit depends on the pier side
 
 *Relates to: "Guiding-camera focus quality measurement" in CLAUDE.md (`focus`), "Guide-star zone" (`pointing_72ed`).*

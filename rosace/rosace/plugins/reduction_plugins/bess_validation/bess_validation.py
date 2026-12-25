@@ -122,7 +122,18 @@ def _quality(ctx: SummaryContext) -> dict:
         "star_slit_offset_arcsec": residual,
         "rejected_frames": rejected,
         "frames": len(reduction.get("extract_target_spectra") or []),
+        "sky_background": _sky_background(reduction.get("sky_background")),
     }
+
+
+def _sky_background(sky: dict | None) -> dict | None:
+    """The sky background on the guide images (sky_background step): level
+    (ADU / s / arcsec2), magnitudes against the perfect sky and its value
+    (both None without a reference); None when not measured."""
+    if not sky:
+        return None
+    return {"rate": sky.get("rate"), "ratio": sky.get("ratio"), "dmag": sky.get("dmag"),
+            "reference": sky.get("reference")}
 
 
 def _guide(ctx: SummaryContext) -> dict:

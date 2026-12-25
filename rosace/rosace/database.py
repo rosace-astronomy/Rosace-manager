@@ -94,7 +94,10 @@ async def db_init() -> None:
                 moon_illumination    REAL,
                 moon_altitude_deg    REAL,
                 slit_offset_y_px     REAL,
-                slit_offset_percent  REAL
+                slit_offset_percent  REAL,
+                env_temp_c           REAL,
+                env_humidity_percent REAL,
+                env_dewpoint_c       REAL
             )
         """)
         # The observation's final documents (Observation.documents), copied after
@@ -211,6 +214,47 @@ async def db_init() -> None:
                 cams_aod       REAL,
                 cams_time      TEXT,
                 method_version INTEGER NOT NULL
+            )
+        """)
+        # Sky background measured on the guide images (sky_background), one row
+        # per image: the measurement, the camera setup, the reference and the
+        # temperature coefficient in force, and the conditions.
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS sky_background (
+                id                      INTEGER PRIMARY KEY AUTOINCREMENT,
+                observation_id          TEXT NOT NULL REFERENCES observations(id),
+                image                   TEXT NOT NULL,
+                role                    TEXT NOT NULL,
+                measured_at             TEXT NOT NULL,
+                rate_adu_s_arcsec2      REAL NOT NULL,
+                noise_adu               REAL NOT NULL,
+                mean_adu                REAL NOT NULL,
+                temp_image_c            REAL,
+                temp_dark_c             REAL,
+                temp_source             TEXT,
+                focuser_temp_c          REAL,
+                env_temp_c              REAL,
+                env_humidity_percent    REAL,
+                temperature_coefficient REAL,
+                correction_adu          REAL,
+                camera                  TEXT,
+                exposure_s              REAL NOT NULL,
+                gain                    REAL,
+                offset                  REAL,
+                binning                 INTEGER,
+                naxis1                  INTEGER,
+                naxis2                  INTEGER,
+                sampling_arcsec         REAL NOT NULL,
+                reference_rate          REAL,
+                ratio                   REAL,
+                dmag                    REAL,
+                target_alt_deg          REAL,
+                target_az_deg           REAL,
+                moon_illumination       REAL,
+                moon_distance_deg       REAL,
+                moon_alt_deg            REAL,
+                sun_alt_deg             REAL,
+                method_version          INTEGER NOT NULL
             )
         """)
         await db.commit()
@@ -445,6 +489,9 @@ MEASUREMENT_COLUMNS = {
     "moon_altitude_deg": "moon_altitude_deg",
     "slit_offset_y_px": "slit_offset_y_px",
     "slit_offset_percent": "slit_offset_percent",
+    "env_temp_c": "env_temp_c",
+    "env_humidity_percent": "env_humidity_percent",
+    "env_dewpoint_c": "env_dewpoint_c",
 }
 
 
@@ -744,6 +791,46 @@ async def db_get_aerosol_depths(since: str, until: str) -> list[dict]:
 
 
 # ─────────────────────────────────────────────────────────────
+# Sky background measured on the guide images (sky_background)
+# ─────────────────────────────────────────────────────────────
+
+SKY_BACKGROUND_COLUMNS = (
+    "observation_id", "image", "role", "measured_at", "rate_adu_s_arcsec2", "noise_adu", "mean_adu",
+    "temp_image_c", "temp_dark_c", "temp_source", "focuser_temp_c", "env_temp_c", "env_humidity_percent",
+    "temperature_coefficient", "correction_adu", "camera", "exposure_s", "gain", "offset", "binning",
+    "naxis1", "naxis2", "sampling_arcsec", "reference_rate", "ratio", "dmag", "target_alt_deg",
+    "target_az_deg", "moon_illumination", "moon_distance_deg", "moon_alt_deg", "sun_alt_deg",
+    "method_version",
+)
+
+
+async def db_insert_sky_background(measurement: dict) -> None:
+    """Records the sky background of one guide image. `measurement` must hold
+    every key of SKY_BACKGROUND_COLUMNS (a KeyError names the missing one);
+    measured_at is the middle of the image's exposure (ISO UTC)."""
+    values = [measurement[column] for column in SKY_BACKGROUND_COLUMNS]
+    async with aiosqlite.connect(DB_PATH, timeout=30.0) as db:
+        await db.execute(
+            f"INSERT INTO sky_background ({', '.join(SKY_BACKGROUND_COLUMNS)}) "
+            f"VALUES ({', '.join('?' * len(SKY_BACKGROUND_COLUMNS))})",
+            values,
+        )
+        await db.commit()
+
+
+async def db_get_sky_backgrounds(since: str, until: str) -> list[dict]:
+    """The sky background measurements whose measured_at lies in [since,
+    until) (ISO UTC), oldest first."""
+    async with aiosqlite.connect(DB_PATH, timeout=30.0) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT * FROM sky_background WHERE measured_at >= ? AND measured_at < ? ORDER BY measured_at",
+            (since, until),
+        ) as cur:
+            return [dict(r) for r in await cur.fetchall()]
+
+
+# ─────────────────────────────────────────────────────────────
 # BeSS validation (spectra waiting for the observer's decision)
 # ─────────────────────────────────────────────────────────────
 
@@ -938,8 +1025,9 @@ async def db_get_night_report_data(session_dir: str, history_days: int = 30) -> 
     session_dir belongs to: its sessions (oldest first), every observation
     of them (time order, every column), each observation's final_spectrum
     document, the science frames' flux (spectrum_flux), the aerosol optical
-    depths measured on them (aerosol_depth), and the pointing errors of the
-    night and of the history_days before it. Read only."""
+    depths measured on them (aerosol_depth), the sky background of their
+    guide images (sky_background), and the pointing errors of the night and
+    of the history_days before it. Read only."""
     async with aiosqlite.connect(DB_PATH, timeout=30.0) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
@@ -947,7 +1035,7 @@ async def db_get_night_report_data(session_dir: str, history_days: int = 30) -> 
         ) as cur:
             sessions = [dict(r) for r in await cur.fetchall()]
         data = {"sessions": sessions, "observations": [], "documents": {}, "flux": {},
-                "pointing_errors": [], "pointing_history": [], "aerosol_depths": []}
+                "pointing_errors": [], "pointing_history": [], "aerosol_depths": [], "sky_backgrounds": []}
         ids = [s["id"] for s in sessions]
         if not ids:
             return data
@@ -980,6 +1068,11 @@ async def db_get_night_report_data(session_dir: str, history_days: int = 30) -> 
                 obs_ids
             ) as cur:
                 data["aerosol_depths"] = [dict(r) for r in await cur.fetchall()]
+            async with db.execute(
+                f"SELECT * FROM sky_background WHERE observation_id IN ({obs_marks}) ORDER BY measured_at",
+                obs_ids
+            ) as cur:
+                data["sky_backgrounds"] = [dict(r) for r in await cur.fetchall()]
         start = datetime.fromisoformat(sessions[0]["started_at"])
         since = (start - timedelta(days=history_days)).isoformat()
         async with db.execute(

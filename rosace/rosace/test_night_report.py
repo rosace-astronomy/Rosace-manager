@@ -93,6 +93,16 @@ def test_sky_aerosol_depths(tmp_path):
                        "air mass 1.07), applied 0.08.")
 
 
+def test_sky_background_line(tmp_path):
+    night = _night([_obs(0, ratio=0.99)], tmp_path)
+    rows = [{"dmag": d, "reference_rate": 0.38, "rate_adu_s_arcsec2": 0.38 * 10 ** (0.4 * d)} for d in (0.1, 0.3, 2.5)]
+    night.sky_backgrounds = rows
+    assert analyse(night).sky[-1] == ("Sky background (guide images): median +0.30 mag, from +0.10 to +2.50 mag "
+                                      "(3 images; perfect sky 0.38 ADU/s/arcsec²).")
+    night.sky_backgrounds = [dict(r, dmag=None, reference_rate=None) for r in rows]
+    assert analyse(night).sky[-1].startswith("Sky background (guide images): median 0.50 ADU/s/arcsec², from 0.42 to")
+
+
 def test_no_anomaly_on_a_clean_night(tmp_path):
     clean = _obs(0, ratio=1.0)
     clean.flux = np.ones(10)

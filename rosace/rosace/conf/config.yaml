@@ -261,3 +261,12 @@ subplugin_params:
     # the GUI's reference rectangle is visible when testing against
     # hardware_indi_simu too.
     window_fraction: 0.9
+
+  # sky_background (reduction step): sky level on the guide images, in ADU per
+  # second per square arcsecond, compared with the perfect (dark) sky measured
+  # on clear moonless nights for one camera setup. Without a reference the level
+  # is still measured and recorded, without the magnitude indicator.
+  # sky_background:
+  #   reference_adu_s_arcsec2: 0.38           # perfect sky for the setup below
+  #   temperature_coefficient_adu_s_c: 0.14   # guiding dark's growth per degree C
+  #   reference_setup: {camera: <INSTRUME of the guide images>, gain: 10, offset: 10, binning: 1}
