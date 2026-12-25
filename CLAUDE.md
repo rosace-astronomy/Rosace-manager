@@ -584,7 +584,11 @@ image (`capture_guide_image()`, same shared `subplugin_params.guiding.
 exposure_seconds` every other guiding capture uses, `image_to_gui=False`,
 then published on the GUI's "Guidage" panel by `focus` itself, before the
 measurement, with its search window as overlay — see "Live image
-preview" below), restricts the measurement to a
+preview" below) — named after the star (`GUIDING_<star>_10s_...`, `OBJECT`
+stamped) and kept as `sequencer_data["focus"] = {"guide_image": ...}`, the
+star in the slit right after PHD2's final settle, before the science
+(compared with `stop_phd2_guiding`'s end-of-science image) —, restricts
+the measurement to a
 square window centered on the frame, sized as a fraction of the guiding
 camera's **smaller** frame dimension (`subplugin_params.focus.
 window_fraction` — a per-instrument fact, like `backlash_offset_deg`: how
@@ -629,7 +633,7 @@ knobs rather than confirmed values, `SATURATION_ADU`/`FWHM_KERNEL_PX`
 being the two most likely future candidates for promotion to a
 per-instrument parameter (both describe the physical sensor/optics, same
 reasoning as `window_fraction`), not done since neither has been shown to
-actually need to vary. Still no casier, no threshold-based rejection or
+actually need to vary. Its casier holds only the image's name; no threshold-based rejection or
 alert, no autofocus loop — this sub-plugin measures, it doesn't adjust
 anything.
 

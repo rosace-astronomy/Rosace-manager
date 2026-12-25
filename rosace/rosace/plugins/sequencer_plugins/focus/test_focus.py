@@ -160,6 +160,7 @@ def _make_obs(obs_dir, *, camera=None, spectroscope=None):
     obs.hardware["guiding_camera"] = camera if camera is not None else AsyncMock()
     obs.hardware["spectroscope"] = spectroscope if spectroscope is not None else AsyncMock()
     obs.sequencer_data["guiding_dark_acquisition"] = {"median_dark_file": "dark_median.fits"}
+    obs.scheduler_data["queried_name"] = "Vega"
     return obs
 
 
@@ -243,7 +244,7 @@ class TestFocusPlugin:
         obs = _make_obs(tmp_path)
         await FocusPlugin().execute(obs)
 
-        capture_mock.assert_awaited_once_with(obs, 10.0, image_to_gui=False)
+        capture_mock.assert_awaited_once_with(obs, 10.0, image_to_gui=False, target_name="Vega")
         # Default fraction 0.9 on 960x1280: columns 208..1071, rows 48..911,
         # sent as outer pixel edges.
         publish_mock.assert_awaited_once_with(
@@ -335,3 +336,24 @@ class TestFocusPlugin:
         await FocusPlugin().execute(obs)
 
         assert measure_mock.call_args.args[1] == focus_mod.DEFAULT_WINDOW_FRACTION
+
+
+class TestFocusCasier:
+
+    @pytest.fixture(autouse=True)
+    def no_gui(self, monkeypatch):
+        monkeypatch.setattr(focus_mod, "publish_guide_preview", AsyncMock())
+        monkeypatch.setattr(focus_mod, "SUBPLUGIN_PARAMS", {"guiding": {"exposure_seconds": 10.0}})
+
+    @pytest.mark.parametrize("with_stars", [True, False])
+    async def test_records_the_guide_image_name(self, tmp_path, monkeypatch, rng, with_stars):
+        data = _star_field(rng) if with_stars else _blank_frame(rng)
+        guide_path = tmp_path / "GUIDING_Vega_10s_20261225_200000.fits"
+        fits.PrimaryHDU(data.astype(np.uint16)).writeto(guide_path, overwrite=True)
+        monkeypatch.setattr(focus_mod, "capture_guide_image", AsyncMock(return_value=guide_path))
+
+        obs = _make_obs(tmp_path)
+        await FocusPlugin().execute(obs)
+
+        assert obs.sequencer_data["focus"] == {"guide_image": "GUIDING_Vega_10s_20261225_200000.fits"}
+        assert ("focus_fwhm_px" in obs.measurements) is with_stars

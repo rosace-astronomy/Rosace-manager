@@ -3,9 +3,11 @@ SEQUENCER sub-plugin -- guiding-camera focus quality measurement, "indi"
 backend only. Runs on every observation (unlike guiding_dark_acquisition/
 home_sync_am3, which run once per session), right after pointing_72ed --
 measures the actual guide star PHD2 is locked onto for this observation.
-Captures its own guide image, measures the mean FWHM of a handful of
-clean stars in a window centered on the frame, and logs the result at
-INFO. Diagnostic only for now, no threshold-based rejection/alert -- a
+Captures its own guide image (named after the star, kept in the casier
+as sequencer_data["focus"]["guide_image"]: the star in the slit right
+after PHD2's final settle, before the science), measures the mean FWHM of
+a handful of clean stars in a window centered on the frame, and logs the
+result at INFO. Diagnostic only for now, no threshold-based rejection/alert -- a
 real autofocus loop is a separate, future chantier.
 
 Detection (photutils.detection.DAOStarFinder) is filtered three ways
@@ -52,6 +54,7 @@ TIME_CATEGORY = "target_measurements"
 
 import logging
 import warnings
+from pathlib import Path
 
 import numpy as np
 from astropy.io import fits
@@ -245,7 +248,11 @@ class FocusPlugin(SubPlugin):
 
     async def execute(self, obs: Observation) -> Observation:
         exposure_seconds = SUBPLUGIN_PARAMS.get("guiding", {})["exposure_seconds"]
-        guide_image = await capture_guide_image(obs, exposure_seconds, image_to_gui=False)
+        guide_image = await capture_guide_image(
+            obs, exposure_seconds, image_to_gui=False,
+            target_name=obs.scheduler_data.get("queried_name"),
+        )
+        obs.sequencer_data["focus"] = {"guide_image": Path(guide_image).name}
         data = fits.getdata(guide_image)
 
         window_fraction = SUBPLUGIN_PARAMS.get("focus", {}).get("window_fraction", DEFAULT_WINDOW_FRACTION)

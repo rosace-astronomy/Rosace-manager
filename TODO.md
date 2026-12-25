@@ -153,25 +153,6 @@ Claude peut le suggérer, jamais le faire lui-même.
       température à peu près constante, pour séparer focus et turbulence.
       4) Si le lien se confirme : compensation en température du focuser
       (pas de focuser par °C) (2026-10-30)
-- [ ] Étoile de guidage PHD2 loin de la fente et des bords : le 14 au soir,
-      NGC 6543 a échoué parce que PHD2 guidait sur l'objet lui-même, à 5 px
-      au-dessus de la fente ; amené dans la fente, il a disparu en partie et
-      PHD2 ne s'est jamais stabilisé (180 s). PHD2 n'a pas de zone
-      d'exclusion, mais `guide` et `find_star` acceptent une zone de
-      recherche (`roi`, un rectangle [x, y, largeur, hauteur]) : la sélection
-      automatique de l'étoile s'y limite. Piste : passer à `start_guiding()`
-      un rectangle au-dessus ou au-dessous de la bande de la fente, marges
-      aux bords comprises (choisir le côté le plus riche en étoiles, d'après
-      l'image de guidage de Rosace). À vérifier sur le ciel : que les étoiles
-      secondaires du mode multi-étoiles restent dans ce rectangle, et quelle
-      marge aux bords PHD2 applique déjà de lui-même. Dans le même chantier :
-      afficher sur le panneau « Guidage » (et dans le résumé PDF) la zone de
-      recherche donnée à PHD2 et la position de l'étoile de référence qu'il a
-      retenue (`get_lock_position()`, déjà lu par `pointing_72ed`) — un
-      élément d'overlay de plus, de couleur distincte du point de la fente de
-      `slit_xy` ; et vérifier, avant d'aller plus loin, que cette étoile n'est
-      pas dans la bande de la fente (sinon WARNING, ou relancer la sélection)
-      (2026-10-14)
 
 ## GUI
 
@@ -333,3 +314,12 @@ Claude peut le suggérer, jamais le faire lui-même.
       et/ou utiliser les A0V dont le rougissement est déjà mesuré ; le
       planificateur a0v_scheduler devra préférer ces étoiles pour la première
       de la nuit (2026-12-15)
+- [ ] Écart étoile–fente selon le côté du pilier : l'étoile est placée à
+      +0,4 px (monture ouest) / −0,3 px (monture est) de la fente dès la fin
+      de la stabilisation PHD2, et finit à +0,6 / −0,5 px ; saut au méridien,
+      direction fixe sur le ciel (déclinaison). Fente, astrométrie, rotation
+      de champ et forme des étoiles écartées (HISTORY.md 2026-12-25). La
+      tolérance de stabilisation (0,8 px, 3 s) explique une partie côté ouest
+      seulement : essayer 0,3 px ? chercher la cause côté est (guidage en
+      déclinaison, ResistSwitch, multi-étoiles ?) (2026-12-25)
+

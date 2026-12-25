@@ -7,6 +7,12 @@ are listed, newest first. The reasons behind the changes are in
 
 ## [Unreleased]
 
+### Changed
+
+- The guide image taken by the focus measurement, right after PHD2 settles
+  and before the science exposures, is named after the star
+  (`GUIDING_<star>_10s_...`) and recorded in the observation file.
+
 ### Added
 
 - PHD2 no longer chooses its guide star near the slit: it chooses either
