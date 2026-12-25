@@ -238,7 +238,8 @@ class TestLoadPipelines:
 
     def test_a0v_reduction_chain_resolves(self):
         """A0V.yaml runs Be_stars' acquisition and its native reduction chain up
-        to the summary, without the BeSS queue or the Demetra export, and has its
+        to the summary, without the BeSS queue or the Demetra export, plus the
+        aerosol depth measurement right after the atmosphere step, and has its
         own planner; every step resolves to a real sub-plugin."""
         import yaml as _yaml
         from rosace.plugins import pipeline_loader
@@ -250,8 +251,10 @@ class TestLoadPipelines:
         assert len(pipeline) == len(program["reduction"])
         assert program["scheduler"]["name"] == "a0v_scheduler"
         assert program["sequencer"] == be_stars["sequencer"]
-        assert program["reduction"] == [step for step in be_stars["reduction"]
-                                        if step not in ("bess_validation", "export_demetra")]
+        atmosphere = program["reduction"].index("atmosphere")
+        assert program["reduction"][atmosphere + 1] == "aerosol_depth"
+        assert [step for step in program["reduction"] if step != "aerosol_depth"] == [
+            step for step in be_stars["reduction"] if step not in ("bess_validation", "export_demetra")]
         assert program["reduction"].index("lambda_calibration") < program["reduction"].index("response")
 
     def test_raises_on_unknown_program(self):

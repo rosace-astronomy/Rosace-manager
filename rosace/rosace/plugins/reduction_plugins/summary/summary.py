@@ -100,6 +100,7 @@ from ...sequencer_plugins.slit_placement_helpers import (
 )
 from ...sequencer_plugins.slit_xy.slit_xy import measure_slit, parse_area, search_zone
 from ...sub_plugin_base import SubPlugin
+from ..aerosol_depth.aerosol_depth import refit
 from ..dispersion_law.dispersion_law import detect_lines, read_reference_lines
 from ..reduction_helpers import (
     BALMER_LINES_A,
@@ -228,6 +229,10 @@ def quality_items(ctx: SummaryContext) -> list[tuple[str, bool]]:
     else:
         items.append(("Guiding: not measured", False))
     items.append(_placement_item(ctx))
+    aerosols = ctx.obs.reduction_data.get("aerosol_depth")
+    if aerosols:   # reference stars only (aerosol_depth step)
+        error = f"± {aerosols['error']:.3f}" if aerosols["reference"] == "calspec" else "(template)"
+        items.append((f"τ {aerosols['tau']:.3f} {error}", True))   # CAMS: on the sky page
     return items
 
 
@@ -808,6 +813,7 @@ def _draw_unit_spectra(figure: Figure, ctx: SummaryContext) -> None:
 
 SKY_IMAGE_RECT = (0.04, 0.50, 0.45, 0.40)   # left half: FRIPON
 WIDE_IMAGE_RECT = (0.53, 0.50, 0.43, 0.40)  # right half: the wide-field image
+AEROSOL_RECT = (0.11, 0.09, 0.85, 0.27)     # below them: the aerosol depth fit (reference stars only)
 
 
 def _draw_sky(figure: Figure, ctx: SummaryContext) -> None:
@@ -854,6 +860,28 @@ def _draw_wide_field(figure: Figure, ctx: SummaryContext) -> None:
                 fontsize=7, va="top", color="#444")
 
 
+def _draw_aerosols(figure: Figure, ctx: SummaryContext) -> None:
+    """The aerosol depth measured on a reference star: what is left between
+    its corrected spectrum and its reference, per 50 A bin, and the aerosol
+    curve fitted on it -- a sound measurement follows the curve; a star
+    off-centre in the slit or a passing veil shows as a departure."""
+    measured = ctx.obs.reduction_data["aerosol_depth"]
+    fit = refit(ctx.obs)
+    axes = figure.add_axes(AEROSOL_RECT)
+    axes.axhline(0, color="#999", lw=0.6)
+    axes.plot(fit.centres, fit.medians, "o", ms=3.5, color="#1d3c6e", label="spectrum / reference, per 50 A bin")
+    axes.plot(fit.centres, fit.model, color="#c0392b", lw=1.2, label=f"aerosols fitted, delta tau {fit.dtau:+.3f}")
+    axes.set_xlabel("Wavelength (A, air)")
+    axes.set_ylabel("-2.5 log(spectrum / reference) (mag)")
+    axes.grid(alpha=0.25)
+    axes.legend(fontsize=7, loc="lower right")
+    kind = "CALSPEC spectrum" if measured["reference"] == "calspec" else f"{measured['reference_label']} (template)"
+    cams = f", CAMS {measured['cams_aod']:.2f}" if measured.get("cams_aod") is not None else ""
+    axes.set_title(f"Aerosol depth: tau {measured['tau']:.3f} ± {measured['error']:.3f} against the {kind}\n"
+                   f"air mass {measured['airmass']:.2f}, tau applied {measured['tau_applied']:.3g}{cams}, "
+                   f"residuals rms {fit.rms:.3f} mag", fontsize=8.5)
+
+
 def page_sky(ctx: SummaryContext) -> Figure:
     figure = _page(f"{ctx.title} - sky", ctx.subtitle)
     try:
@@ -864,6 +892,11 @@ def page_sky(ctx: SummaryContext) -> Figure:
         _draw_wide_field(figure, ctx)
     except Exception as error:
         _unavailable(figure, WIDE_IMAGE_RECT, "Wide-field image", str(error))
+    if ctx.obs.reduction_data.get("aerosol_depth"):
+        try:
+            _draw_aerosols(figure, ctx)
+        except Exception as error:
+            _unavailable(figure, AEROSOL_RECT, "Aerosol depth", str(error))
     return figure
 
 

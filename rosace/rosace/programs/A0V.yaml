@@ -1,6 +1,6 @@
 # ── Program: A0V ──────────────────────────────────────────────────────────────
 # Reference stars (CALSPEC and clean A0V): measuring the instrumental response,
-# and later the night's aerosol optical depth, from their spectra.
+# and the night's aerosol optical depth (aerosol_depth), from their spectra.
 # Observed by its planner (one at the start of the night, then one every
 # interval_hours) and through the manual list (e.g. a dedicated
 # instrumental-response campaign night).
@@ -58,6 +58,7 @@ reduction:
   - lambda_calibration  # Law applied, constant wavelength step (the spectrum the response measurement reads)
   - response            # Instrumental response correction
   - atmosphere          # Atmospheric extinction removed (Rayleigh, ozone, aerosols) at the air mass
+  - aerosol_depth       # Aerosol optical depth tau measured on the reference star (+ CAMS), never blocking
   - scaling             # Division by the mean level in a wavelength zone (set to 1)
   - crop                # Wavelength bounds
   - write_spectrum      # Final 1D FITS with BeSS keywords

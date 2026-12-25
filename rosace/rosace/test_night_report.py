@@ -78,6 +78,21 @@ def test_sky_periods_and_moon(tmp_path):
                       "closest 60° from a target.")
 
 
+def test_sky_aerosol_depths(tmp_path):
+    night = _night([_obs(0, ratio=0.99)], tmp_path)
+    night.aerosol_depths = [
+        {"measured_at": "2026-12-12T18:02:00+00:00", "star": "*  10 Lac", "reference": "calspec",
+         "tau": 0.012, "error": 0.008, "airmass": 1.06, "tau_applied": 0.08, "cams_aod": 0.04},
+        {"measured_at": "2026-12-12T21:35:00+00:00", "star": "* c And", "reference": "template",
+         "tau": -0.128, "error": 0.007, "airmass": 1.07, "tau_applied": 0.08, "cams_aod": None},
+    ]
+    sky = analyse(night).sky
+    assert sky[-2] == ("Aerosols 18:02 UT on 10 Lac: tau 0.012 ± 0.008 (CALSPEC, air mass 1.06), "
+                       "applied 0.08, CAMS 0.04.")
+    assert sky[-1] == ("Aerosols 21:35 UT on c And: tau -0.128 ± 0.007 (template, less reliable, "
+                       "air mass 1.07), applied 0.08.")
+
+
 def test_no_anomaly_on_a_clean_night(tmp_path):
     clean = _obs(0, ratio=1.0)
     clean.flux = np.ones(10)

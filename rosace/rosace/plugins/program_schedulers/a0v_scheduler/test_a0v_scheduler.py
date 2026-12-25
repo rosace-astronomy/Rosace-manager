@@ -201,3 +201,26 @@ async def test_own_moon_distance(monkeypatch):
 
     assert await A0vSchedulerScheduler().propose(_ctx(program, min_moon_distance_deg=20)) is not None
     assert await A0vSchedulerScheduler().propose(_ctx(program, min_moon_distance_deg=45)) is None
+
+
+async def test_calspec_first_whatever_its_airmass(monkeypatch):
+    uid = _uid()
+    a, b, c = f"A_{uid}", f"B_{uid}", f"CALSPEC_{uid}"
+    program = await _program(a, b, c)
+    _altitudes(monkeypatch, {10.0: 89.0, 20.0: 80.0, 30.0: 45.0})   # the CALSPEC star at X 1.41
+    monkeypatch.setattr(a0v_scheduler, "is_calspec", lambda name: name.startswith("CALSPEC_"))
+
+    candidate = await A0vSchedulerScheduler().propose(_ctx(program))
+    assert candidate.queried_name == c and "CALSPEC" in candidate.reason
+
+
+async def test_plain_a0v_when_no_calspec_is_reachable(monkeypatch):
+    uid = _uid()
+    a, b, c = f"A_{uid}", f"B_{uid}", f"CALSPEC_{uid}"
+    program = await _program(a, b, c)
+    _altitudes(monkeypatch, {10.0: 89.0, 20.0: 80.0, 30.0: 30.0})   # the CALSPEC star at X 2.0, too low
+    monkeypatch.setattr(a0v_scheduler, "is_calspec", lambda name: name.startswith("CALSPEC_"))
+
+    candidate = await A0vSchedulerScheduler().propose(_ctx(program))
+    assert candidate.queried_name == a and "no CALSPEC reachable" in candidate.reason
+

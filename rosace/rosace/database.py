@@ -194,6 +194,25 @@ async def db_init() -> None:
                 bess_validated_at TEXT
             )
         """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS aerosol_depth (
+                id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                observation_id TEXT NOT NULL REFERENCES observations(id),
+                session_id     TEXT,
+                measured_at    TEXT NOT NULL,
+                star           TEXT NOT NULL,
+                reference      TEXT NOT NULL,
+                reference_label TEXT,
+                airmass        REAL NOT NULL,
+                tau_applied    REAL NOT NULL,
+                tau            REAL NOT NULL,
+                error          REAL NOT NULL,
+                rms_mag        REAL NOT NULL,
+                cams_aod       REAL,
+                cams_time      TEXT,
+                method_version INTEGER NOT NULL
+            )
+        """)
         await db.commit()
     log.info(f"[DB] Database initialised: {DB_PATH}")
 
@@ -689,6 +708,42 @@ async def db_insert_spectrum_flux(
         await db.commit()
 
 # ─────────────────────────────────────────────────────────────
+# Aerosol optical depth measured on reference stars (aerosol_depth)
+# ─────────────────────────────────────────────────────────────
+
+AEROSOL_DEPTH_COLUMNS = (
+    "observation_id", "session_id", "measured_at", "star", "reference", "reference_label",
+    "airmass", "tau_applied", "tau", "error", "rms_mag", "cams_aod", "cams_time", "method_version",
+)
+
+
+async def db_insert_aerosol_depth(measurement: dict) -> None:
+    """Records one aerosol optical depth measurement. `measurement` must hold
+    every key of AEROSOL_DEPTH_COLUMNS (a KeyError names the missing one);
+    measured_at is the middle of the observation (ISO UTC)."""
+    values = [measurement[column] for column in AEROSOL_DEPTH_COLUMNS]
+    async with aiosqlite.connect(DB_PATH, timeout=30.0) as db:
+        await db.execute(
+            f"INSERT INTO aerosol_depth ({', '.join(AEROSOL_DEPTH_COLUMNS)}) "
+            f"VALUES ({', '.join('?' * len(AEROSOL_DEPTH_COLUMNS))})",
+            values,
+        )
+        await db.commit()
+
+
+async def db_get_aerosol_depths(since: str, until: str) -> list[dict]:
+    """The aerosol optical depth measurements whose measured_at lies in
+    [since, until) (ISO UTC), oldest first."""
+    async with aiosqlite.connect(DB_PATH, timeout=30.0) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT * FROM aerosol_depth WHERE measured_at >= ? AND measured_at < ? ORDER BY measured_at",
+            (since, until),
+        ) as cur:
+            return [dict(r) for r in await cur.fetchall()]
+
+
+# ─────────────────────────────────────────────────────────────
 # BeSS validation (spectra waiting for the observer's decision)
 # ─────────────────────────────────────────────────────────────
 
@@ -882,8 +937,9 @@ async def db_get_night_report_data(session_dir: str, history_days: int = 30) -> 
     """Everything the night report reads from rosace.db, for the night
     session_dir belongs to: its sessions (oldest first), every observation
     of them (time order, every column), each observation's final_spectrum
-    document, the science frames' flux (spectrum_flux), and the pointing
-    errors of the night and of the history_days before it. Read only."""
+    document, the science frames' flux (spectrum_flux), the aerosol optical
+    depths measured on them (aerosol_depth), and the pointing errors of the
+    night and of the history_days before it. Read only."""
     async with aiosqlite.connect(DB_PATH, timeout=30.0) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
@@ -891,7 +947,7 @@ async def db_get_night_report_data(session_dir: str, history_days: int = 30) -> 
         ) as cur:
             sessions = [dict(r) for r in await cur.fetchall()]
         data = {"sessions": sessions, "observations": [], "documents": {}, "flux": {},
-                "pointing_errors": [], "pointing_history": []}
+                "pointing_errors": [], "pointing_history": [], "aerosol_depths": []}
         ids = [s["id"] for s in sessions]
         if not ids:
             return data
@@ -919,6 +975,11 @@ async def db_get_night_report_data(session_dir: str, history_days: int = 30) -> 
                 obs_ids
             ) as cur:
                 data["pointing_errors"] = [dict(r) for r in await cur.fetchall()]
+            async with db.execute(
+                f"SELECT * FROM aerosol_depth WHERE observation_id IN ({obs_marks}) ORDER BY measured_at",
+                obs_ids
+            ) as cur:
+                data["aerosol_depths"] = [dict(r) for r in await cur.fetchall()]
         start = datetime.fromisoformat(sessions[0]["started_at"])
         since = (start - timedelta(days=history_days)).isoformat()
         async with db.execute(

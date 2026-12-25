@@ -85,3 +85,74 @@ class TestAtmospherePlugin:
         obs = _setup(tmp_path, monkeypatch, {"tau": 0.08}, target={"name": "x", "ra": 0.0, "dec": -80.0})
         with pytest.raises(RuntimeError, match="altitude"):
             await AtmospherePlugin().execute(obs)
+
+
+class TestTauSource:
+    """tau_source: the configuration's tau, or the night's last plausible measurement."""
+
+    MIDDLE_BEFORE = "2026-12-14T20:00:00+00:00"   # before this observation's middle (21:05)
+
+    def _measurement(self, tau, reference="calspec", at=MIDDLE_BEFORE, error=0.01, obs_id="ref00001"):
+        return {"observation_id": obs_id, "star": "*  10 Lac", "reference": reference,
+                "measured_at": at, "tau": tau, "error": error}
+
+    def _patch_db(self, monkeypatch, rows):
+        seen = {}
+
+        async def fake(since, until):
+            seen["since"], seen["until"] = since, until
+            return [r for r in rows if since <= r["measured_at"] < until]
+        monkeypatch.setattr(module, "db_get_aerosol_depths", fake)
+        return seen
+
+    async def test_config_never_reads_the_database(self, tmp_path, monkeypatch):
+        obs = _setup(tmp_path, monkeypatch, {"tau": 0.08})
+
+        async def fail(*_):
+            raise AssertionError("database read with tau_source config")
+        monkeypatch.setattr(module, "db_get_aerosol_depths", fail)
+        await AtmospherePlugin().execute(obs)
+        casier = obs.reduction_data["atmosphere"]
+        assert casier["tau"] == 0.08 and casier["tau_source"] == "config" and casier["tau_from_observation"] is None
+
+    async def test_measured_takes_the_latest_calspec_before_the_observation(self, tmp_path, monkeypatch):
+        obs = _setup(tmp_path, monkeypatch, {"tau": 0.08, "tau_source": "measured"})
+        seen = self._patch_db(monkeypatch, [
+            self._measurement(0.02, at="2026-12-14T18:00:00+00:00", obs_id="early"),
+            self._measurement(0.11, reference="template", at="2026-12-14T20:30:00+00:00", obs_id="tmpl"),
+            self._measurement(0.04, at="2026-12-14T20:00:00+00:00", obs_id="last"),
+            self._measurement(0.30, at="2026-12-14T22:00:00+00:00", obs_id="later"),
+        ])
+        await AtmospherePlugin().execute(obs)
+        casier = obs.reduction_data["atmosphere"]
+        assert casier["tau"] == 0.04 and casier["tau_from_observation"] == "last"
+        assert seen["until"].startswith("2026-12-14T21:05")
+        header = fits.getheader(tmp_path / obs.reduction_data["atmosphere_target_spectrum"])
+        assert any("measured on 10 Lac (calspec), 20:00 UT" in str(c) for c in header["COMMENT"])
+
+    async def test_template_when_no_calspec_then_config(self, tmp_path, monkeypatch):
+        obs = _setup(tmp_path, monkeypatch, {"tau": 0.08, "tau_source": "measured"})
+        self._patch_db(monkeypatch, [self._measurement(0.03, reference="template", obs_id="tmpl")])
+        await AtmospherePlugin().execute(obs)
+        assert obs.reduction_data["atmosphere"]["tau"] == 0.03
+        (tmp_path / "second").mkdir()
+        obs = _setup(tmp_path / "second", monkeypatch, {"tau": 0.08, "tau_source": "measured"})
+        self._patch_db(monkeypatch, [])
+        await AtmospherePlugin().execute(obs)
+        assert obs.reduction_data["atmosphere"]["tau"] == 0.08
+        assert obs.reduction_data["atmosphere"]["tau_from_observation"] is None
+
+    async def test_implausible_measurements_are_ignored(self, tmp_path, monkeypatch):
+        obs = _setup(tmp_path, monkeypatch, {"tau": 0.08, "tau_source": "measured"})
+        self._patch_db(monkeypatch, [
+            self._measurement(0.05, obs_id="good", at="2026-12-14T19:00:00+00:00"),
+            self._measurement(-0.13, obs_id="negative", at="2026-12-14T19:30:00+00:00"),
+            self._measurement(0.06, error=0.2, obs_id="noisy", at="2026-12-14T19:45:00+00:00"),
+        ])
+        await AtmospherePlugin().execute(obs)
+        assert obs.reduction_data["atmosphere"]["tau_from_observation"] == "good"
+
+    async def test_unknown_source_is_an_error(self, tmp_path, monkeypatch):
+        obs = _setup(tmp_path, monkeypatch, {"tau": 0.08, "tau_source": "online"})
+        with pytest.raises(RuntimeError, match="tau_source"):
+            await AtmospherePlugin().execute(obs)

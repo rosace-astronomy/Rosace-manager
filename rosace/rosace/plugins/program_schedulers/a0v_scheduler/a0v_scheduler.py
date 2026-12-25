@@ -15,7 +15,12 @@ call, from rosace.db's history only (no state kept):
   min_altitude_deg and min_moon_distance_deg),
   whose air mass at mid-observation (1 / sin(altitude)) is at most
   max_airmass — none: nothing;
-- rotation: among the candidates within airmass_margin of the lowest air mass,
+- CALSPEC first: when some candidates have a CALSPEC spectrum
+  (reference_spectra.is_calspec(): an absolute reference, on which
+  aerosol_depth measures tau without the star's own colour getting in the
+  way), only they are kept; otherwise every candidate (a plain A0V, measured
+  against a template: always a measurement, a less reliable one);
+- rotation: among those within airmass_margin of their lowest air mass,
   the one observed least recently (never observed first), then the highest,
   then the name — the measurement stays nearly as good while the reference
   stars take turns.
@@ -41,6 +46,7 @@ from typing import NamedTuple, Optional
 
 from ....database import db_get_first_observation_time, db_get_last_program_failure, db_get_last_success_per_target
 from ....models import ExposureConfig
+from ....reference_spectra import is_calspec
 from ....targets import StarInProgram, program_get_by_name, program_get_stars
 from ....time_helpers import astronomical_day_start_utc
 from .. import PRIORITY_HIGH, Candidate, SchedulingContext, TimeWindow
@@ -90,8 +96,10 @@ class A0vSchedulerScheduler:
             log.debug(f"[SCHEDULER] {program.name}: no reference star at air mass <= {max_airmass:g}")
             return None
 
-        best_airmass = min(r.airmass for r in reachable)
-        near_best = [r for r in reachable if r.airmass <= best_airmass + airmass_margin]
+        calspec = [r for r in reachable if is_calspec(r.star.name)]
+        pool = calspec or reachable
+        best_airmass = min(r.airmass for r in pool)
+        near_best = [r for r in pool if r.airmass <= best_airmass + airmass_margin]
         never = float("-inf")
         chosen = min(near_best, key=lambda r: (
             last_success_per_star[r.star.name].timestamp() if r.star.name in last_success_per_star else never,
@@ -104,7 +112,8 @@ class A0vSchedulerScheduler:
             reason = "first reference star of the night"
             window = await self._first_window(ctx, chosen, first_window)
         last_seen = last_success_per_star.get(chosen.star.name)
-        reason += (f", air mass {chosen.airmass:.2f}; least recently observed of {len(near_best)} within "
+        reason += (f", {'CALSPEC' if calspec else 'no CALSPEC reachable, A0V'}"
+                   f", air mass {chosen.airmass:.2f}; least recently observed of {len(near_best)} within "
                    f"X {best_airmass:.2f}+{airmass_margin:g} ("
                    + (f"last {last_seen:%Y-%m-%d}" if last_seen else "never observed") + ")")
         return Candidate(

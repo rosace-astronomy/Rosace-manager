@@ -12,9 +12,19 @@ are listed, newest first. The reasons behind the changes are in
 - The guide image taken by the focus measurement, right after PHD2 settles
   and before the science exposures, is named after the star
   (`GUIDING_<star>_10s_...`) and recorded in the observation file.
+- The A0V program's planner proposes a CALSPEC star first when one is
+  observable, a plain A0V otherwise.
 
 ### Added
 
+- The aerosol optical depth τ is measured on every reference star of the
+  A0V program (new `aerosol_depth` reduction step: against its CALSPEC
+  spectrum, otherwise a typical A0V spectrum), recorded in the database
+  with the CAMS forecast of the moment (`subplugin_params.aerosol_depth.cams`,
+  off by default) and listed in the night report. The correction keeps the
+  configured τ unless `subplugin_params.atmosphere.tau_source` is set to
+  `measured`. The observation summary of a reference star shows τ among
+  its quality indicators and the fit on its sky page.
 - PHD2 no longer chooses its guide star near the slit: it chooses either
   below or above a band around the slit (60 px high,
   `subplugin_params.pointing_72ed.phd2_exclusion_band_px`; 0 = the whole

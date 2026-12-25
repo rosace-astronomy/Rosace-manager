@@ -138,6 +138,7 @@ class Night:
     log_lines: list[str]
     missing_logs: list[str]
     current_session_id: str | None = None
+    aerosol_depths: list[dict] = field(default_factory=list)
 
     @property
     def date(self) -> str:
@@ -266,7 +267,8 @@ async def collect(session_dir: str | Path, current_session_id: str | None = None
                     for row in data["observations"]]
     lines, missing = _night_log_lines(directory, data["sessions"], current_session_id, since)
     return Night(directory, data["sessions"], observations, data["pointing_errors"],
-                 data["pointing_history"], lines, missing, current_session_id)
+                 data["pointing_history"], lines, missing, current_session_id,
+                 data.get("aerosol_depths", []))
 
 
 # --- The comment ---------------------------------------------------------
@@ -359,6 +361,12 @@ def _sky_comments(night: Night) -> list[str]:
         else:
             text += ", below the horizon for every observation"
         out.append(text + ".")
+    for r in night.aerosol_depths:
+        when = _hm(datetime.fromisoformat(r["measured_at"]))
+        kind = "CALSPEC" if r["reference"] == "calspec" else "template, less reliable"
+        cams = f", CAMS {r['cams_aod']:.2f}" if r.get("cams_aod") is not None else ""
+        out.append(f"Aerosols {when} UT on {_display_name(r['star'])}: tau {r['tau']:.3f} ± {r['error']:.3f} "
+                   f"({kind}, air mass {r['airmass']:.2f}), applied {r['tau_applied']:.3g}{cams}.")
     return out
 
 

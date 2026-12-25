@@ -1,0 +1,15 @@
+kind,key,file,label
+calspec,* alf Lyr,alpha_lyr_stis_012.csv,CALSPEC alpha_lyr_stis_012
+calspec,*  10 Lac,10lac_stis_008.csv,CALSPEC 10lac_stis_008
+calspec,* del UMi,delumi_stis_005.csv,CALSPEC delumi_stis_005
+calspec,* ksi02 Cet,ksi2ceti_stis_008.csv,CALSPEC ksi2ceti_stis_008
+calspec,HD 172728,hd172728_stis_004.csv,CALSPEC hd172728_stis_004
+calspec,* eta UMa,etauma_stis_008.csv,CALSPEC etauma_stis_008
+calspec,* lam Lep,lamlep_stis_008.csv,CALSPEC lamlep_stis_008
+calspec,HD 128998,hd128998_stis_004.csv,CALSPEC hd128998_stis_004
+calspec,* 109 Vir,109vir_stis_005.csv,CALSPEC 109vir_stis_005
+template,B8V,pickles_uk_7.csv,Pickles B8V
+template,B9V,pickles_uk_8.csv,Pickles B9V
+template,A0V,pickles_uk_9.csv,Pickles A0V
+template,A2V,pickles_uk_10.csv,Pickles A2V
+template,A3V,pickles_uk_11.csv,Pickles A3V

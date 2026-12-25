@@ -54,6 +54,9 @@ from rosace.database import (
     db_count_observations_for_target,
     db_insert_pointing_error,
     db_insert_spectrum_flux,
+    db_insert_aerosol_depth,
+    db_get_aerosol_depths,
+    db_get_night_report_data,
     db_queue_bess_validation,
     db_get_bess_validations,
     db_record_measurements,
@@ -909,6 +912,32 @@ class TestDatabase:
         measurement = {column: 1 for column in SPECTRUM_FLUX_MEASUREMENT_COLUMNS if column != "total_adu"}
         with pytest.raises(KeyError, match="total_adu"):
             await db_insert_spectrum_flux("obs", "Vega", 0.0, "Vega-1.fits", 1.0, measurement)
+
+    async def test_aerosol_depth_rows(self, tmp_path):
+        ctx = self._make_ctx()
+        ctx.session_dir = str(tmp_path / "2026-12-24_Site")
+        await db_insert_session(ctx)
+        obs = self._make_obs(ctx.session_id)
+        await db_insert_observation(obs, ctx.session_id)
+        base = {"observation_id": obs.id, "session_id": ctx.session_id, "star": "*  10 Lac",
+                "reference": "calspec", "reference_label": "CALSPEC 10lac_stis_008", "airmass": 1.06,
+                "tau_applied": 0.08, "error": 0.008, "rms_mag": 0.019, "cams_aod": None, "cams_time": None,
+                "method_version": 1}
+        await db_insert_aerosol_depth({**base, "measured_at": "2026-12-24T17:32:00+00:00", "tau": -0.01})
+        await db_insert_aerosol_depth({**base, "measured_at": "2026-12-24T21:35:00+00:00", "tau": 0.02,
+                                       "cams_aod": 0.04, "cams_time": "2026-12-24T22:00:00+00:00"})
+
+        rows = await db_get_aerosol_depths("2026-12-24T12:00:00+00:00", "2026-12-24T21:00:00+00:00")
+        assert [r["tau"] for r in rows] == [pytest.approx(-0.01)]
+        rows = await db_get_aerosol_depths("2026-12-24T12:00:00+00:00", "2026-12-25T12:00:00+00:00")
+        assert [r["tau"] for r in rows] == [pytest.approx(-0.01), pytest.approx(0.02)]
+        assert rows[1]["cams_aod"] == pytest.approx(0.04)
+        data = await db_get_night_report_data(ctx.session_dir)
+        assert [r["measured_at"][11:16] for r in data["aerosol_depths"]] == ["17:32", "21:35"]
+
+    async def test_aerosol_depth_names_a_missing_value(self):
+        with pytest.raises(KeyError, match="session_id"):
+            await db_insert_aerosol_depth({"observation_id": "x"})
 
     async def test_bess_validation_list(self):
         """Queued spectra come back most recent session first, then by

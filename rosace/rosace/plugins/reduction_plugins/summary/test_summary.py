@@ -15,6 +15,7 @@ import rosace.plugins.sequencer_plugins.acquisition_helpers as acquisition_helpe
 import rosace.session_log_extractor as session_log_extractor
 from rosace.models import Observation, Target
 from rosace.phd2.guide_log import CSV_HEADER
+from rosace.plugins.reduction_plugins.aerosol_depth.aerosol_depth import AerosolFit
 from rosace.plugins.reduction_plugins.summary import summary as module
 from rosace.plugins.reduction_plugins.summary.summary import SummaryPlugin, log_events
 from rosace.plugins.sequencer_plugins.test_slit_placement_helpers import SLIT_X, SLIT_Y, star_in_slit_image
@@ -240,6 +241,50 @@ class TestQualityBand:
         fits.setval(session / obs.reduction_data["final_spectrum"], "GUIDRMS", value=1.24)
 
         assert module.quality_items(module.SummaryContext(obs))[-2] == ("Guiding RMS 1.24\"", True)
+
+
+class TestAerosolDepth:
+    """The aerosol depth measured on a reference star: a quality line and the fit on the sky page."""
+
+    AEROSOLS = {"tau": -0.0102, "error": 0.0081, "rms_mag": 0.019, "reference": "calspec",
+                "reference_label": "CALSPEC 10lac_stis_008", "airmass": 1.06, "tau_applied": 0.08,
+                "cams_aod": 0.04, "cams_time": None, "spectral_type": "O9V", "alpha": 1.3}
+
+    def test_no_line_without_a_measurement(self, tmp_path, monkeypatch):
+        obs, _ = _setup(tmp_path, monkeypatch)
+        assert not any(text.startswith("τ") for text, _ in module.quality_items(module.SummaryContext(obs)))
+
+    @pytest.mark.parametrize("reference, text", [("calspec", "τ -0.010 ± 0.008"), ("template", "τ -0.010 (template)")])
+    def test_quality_line(self, tmp_path, monkeypatch, reference, text):
+        obs, _ = _setup(tmp_path, monkeypatch)
+        obs.reduction_data["aerosol_depth"] = dict(self.AEROSOLS, reference=reference)
+        assert module.quality_items(module.SummaryContext(obs))[-1] == (text, True)
+
+    async def test_fit_drawn_on_the_sky_page(self, tmp_path, monkeypatch, caplog):
+        obs, session = _setup(tmp_path, monkeypatch)
+        obs.reduction_data["aerosol_depth"] = dict(self.AEROSOLS)
+        drawn = []
+
+        def fake_refit(observation):
+            drawn.append(observation.id)
+            centres = np.arange(4000.0, 7400.0, 50.0)
+            return AerosolFit(-0.09, 0.008, 0.019, centres, np.zeros_like(centres), np.zeros_like(centres))
+        monkeypatch.setattr(module, "refit", fake_refit)
+
+        result = await SummaryPlugin().execute(obs)
+
+        assert drawn == [obs.id]
+        assert _page_count(session / result.reduction_data["summary_file"]) == 5
+        assert "Aerosol depth not available" not in caplog.text
+
+    async def test_unusable_fit_does_not_fail(self, tmp_path, monkeypatch, caplog):
+        obs, session = _setup(tmp_path, monkeypatch)
+        obs.reduction_data["aerosol_depth"] = dict(self.AEROSOLS)   # no atmosphere_target_spectrum to fit again
+
+        result = await SummaryPlugin().execute(obs)
+
+        assert _page_count(session / result.reduction_data["summary_file"]) == 5
+        assert "Aerosol depth not available" in caplog.text
 
 
 class TestSlitPlacement:

@@ -322,4 +322,11 @@ Claude peut le suggérer, jamais le faire lui-même.
       tolérance de stabilisation (0,8 px, 3 s) explique une partie côté ouest
       seulement : essayer 0,3 px ? chercher la cause côté est (guidage en
       déclinaison, ResistSwitch, multi-étoiles ?) (2026-12-25)
+- [ ] τ mesuré (étape aerosol_depth, 2026-12-25) : après une dizaine de nuits
+      claires, décider de passer `atmosphere.tau_source` à `measured`. Critères :
+      deux CALSPEC d'une même nuit donnent le même τ à ±0,03 ; τ varie peu au
+      cours d'une nuit claire ; réduites à nouveau avec le τ mesuré, les étoiles
+      de contrôle sont meilleures qu'avec 0,08. Regarder aussi l'écart des
+      mesures sur modèle A0V (couleur propre) et la comparaison avec CAMS.
+      (2026-12-25)
 
