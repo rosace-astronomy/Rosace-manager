@@ -15,7 +15,14 @@ night. Pages, in order:
   2. a comment, written by fixed rules -- failures and their probable cause,
      sky (probably cloudy and clear periods, Moon), anomalies (one line per
      rule that fires, thresholds below);
-  3. the night's time budget (time_budget.draw_budget_page()), when the night
+  3. the sky background, when any was measured (sky_background table): the
+     level on the successful observations' guide images, above the altitudes
+     of the Moon, the Sun and the target and its distance to the Moon. A
+     failed acquisition is a red cross, its level measured here on its last
+     guide image (sky_level.measure_attempt()); BURST_MIN_FAILURES failures in
+     a row or more are one black cross with their count, per slice of
+     FAILURE_SLICE_MINUTES;
+  4. the night's time budget (time_budget.draw_budget_page()), when the night
      has a recorded time line.
 
 Generic: knows no sub-plugin and no program. Reads rosace.db
@@ -35,22 +42,27 @@ import statistics
 import textwrap
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from importlib import metadata
 from pathlib import Path
 
 import numpy as np
 import yaml
 from astropy.io import fits
+from matplotlib import dates as mdates
 from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
-from matplotlib.patches import Rectangle
+from matplotlib.offsetbox import AnnotationBbox, DrawingArea
+from matplotlib.patches import Circle, Polygon, Rectangle
+from matplotlib.patheffects import withStroke
 
-from .astro_math import angular_separation_deg
-from .config import OBSERVATORY, SITE_NAME
+from .astro_math import (altitude_deg, angular_separation_deg, moon_equatorial_deg, moon_illuminated_fraction,
+                         sun_equatorial_deg)
+from .config import OBSERVATORY, SITE_LATITUDE_DEG, SITE_LONGITUDE_DEG, SITE_NAME
 from .database import db_get_night_report_data, db_get_night_session_dirs
 from .session_log_extractor import read_log_lines
+from .sky_level import measure_attempt
 from .time_budget import NightBudget, draw_budget_page, load_night_budget
 
 log = logging.getLogger("spectro.night_report")
@@ -62,6 +74,11 @@ THUMBNAILS_PER_PAGE = GRID_ROWS * GRID_COLUMNS
 GRID_TOP, GRID_BOTTOM = 0.775, 0.075   # same area on every page: same cell size
 PROGRAM_COLORS = ["#257de0", "#f47230", "#2a9d5c", "#b8326b", "#8e6bbf", "#c9a227", "#3aa6b9", "#7a7a7a"]
 INK, INK2, GRID_INK, FRAME, ALERT = "#191919", "#666666", "#e4e4e4", "#b5b5b5", "#c0392b"
+SKY_BLUE, SKY_NAME, MOON_ORANGE, DISTANCE_GREEN, SUN_YELLOW, FAILED_RED = (
+    "#2a78d6", "#1b64be", "#eb6834", "#1baf7a", "#f2a600", "#d62728")
+MOON_LIT, MOON_DARK = "#f6e7b0", "#4a4a48"   # the phase's disc
+HALO = [withStroke(linewidth=2.5, foreground="white")]   # keeps a text readable over a line
+CURVE_MIN_ALTITUDE_DEG = -20       # the Moon and the Sun are drawn above this altitude only
 H_ALPHA_ANGSTROM = 6562.8
 COMMENT_WRAP = 100                 # characters per comment line
 COMMENT_LINE_STEP = 0.0165         # figure fraction between two comment lines
@@ -72,6 +89,8 @@ MAX_NAMES = 8                      # names listed in one anomaly line, then "and
 CLOUD_FLUX_RATIO = 0.8
 # Failures in a row from this many on are reported as a burst.
 BURST_MIN_FAILURES = 3
+# On the sky page, a longer burst is cut into slices of at most this duration.
+FAILURE_SLICE_MINUTES = 30
 # A target failing this many times or more is named.
 REPEATED_FAILURES = 3
 # Two sky events further apart than this start a new period.
@@ -129,6 +148,15 @@ class ObsInfo:
 
 
 @dataclass
+class FailureMark:
+    """One cross of the sky page: a failure, or several in a row (count)."""
+    at: datetime
+    count: int
+    altitude_deg: float | None = None
+    rate: float | None = None      # ADU / s / arcsec^2, None when not measured
+
+
+@dataclass
 class Night:
     directory: Path
     sessions: list[dict]
@@ -140,6 +168,7 @@ class Night:
     current_session_id: str | None = None
     aerosol_depths: list[dict] = field(default_factory=list)
     sky_backgrounds: list[dict] = field(default_factory=list)
+    failure_marks: list[FailureMark] = field(default_factory=list)
 
     @property
     def date(self) -> str:
@@ -260,6 +289,54 @@ def _night_log_lines(directory: Path, sessions: list[dict], current_session_id: 
     return lines, missing
 
 
+def failure_groups(observations: list[ObsInfo]) -> list[list[ObsInfo]]:
+    """The night's failures, one group per cross of the sky page: from
+    BURST_MIN_FAILURES in a row (no success in between) on, those of a slice of
+    FAILURE_SLICE_MINUTES go together; fewer stay one by one."""
+    slices: list[list[ObsInfo]] = []
+    open_slice = False
+    for o in observations:
+        if o.status == "success":
+            open_slice = False
+        elif o.status == "failed":
+            if open_slice and o.created - slices[-1][0].created <= timedelta(minutes=FAILURE_SLICE_MINUTES):
+                slices[-1].append(o)
+            else:
+                slices.append([o])
+                open_slice = True
+    groups = []
+    for items in slices:
+        groups += [items] if len(items) >= BURST_MIN_FAILURES else [[o] for o in items]
+    return groups
+
+
+def _failure_mark(directory: Path, group: list[ObsInfo]) -> FailureMark:
+    """The cross of a group, placed at its middle failure; when that one has no
+    usable image, at the next one that has (then the earlier ones)."""
+    middle = len(group) // 2
+    chosen, measured = group[middle], None
+    for o in group[middle:] + group[:middle][::-1]:
+        measured = measure_attempt(directory, o.created, o.end)
+        if measured is not None:
+            chosen = o
+            break
+    mark = FailureMark(chosen.created, len(group))
+    if measured is not None:
+        mark.at, mark.rate = measured
+    target = (_read_dossier(directory, chosen.row.get("yaml_file")).get("scheduler_data") or {}).get("target") or {}
+    if target.get("ra") is not None and target.get("dec") is not None:
+        mark.altitude_deg = altitude_deg(target["ra"], target["dec"], SITE_LATITUDE_DEG, SITE_LONGITUDE_DEG, mark.at)
+    return mark
+
+
+def _failure_marks(directory: Path, observations: list[ObsInfo]) -> list[FailureMark]:
+    try:
+        return [_failure_mark(directory, group) for group in failure_groups(observations)]
+    except Exception as e:  # noqa: BLE001 -- the report is written without them
+        log.warning(f"[NIGHT_REPORT] Failures not placed on the sky page: {type(e).__name__}: {e}")
+        return []
+
+
 async def collect(session_dir: str | Path, current_session_id: str | None = None,
                   since: datetime | None = None) -> Night:
     directory = Path(session_dir)
@@ -267,9 +344,11 @@ async def collect(session_dir: str | Path, current_session_id: str | None = None
     observations = [_observation(directory, row, data["documents"], data["flux"].get(row["id"], []))
                     for row in data["observations"]]
     lines, missing = _night_log_lines(directory, data["sessions"], current_session_id, since)
+    sky_backgrounds = data.get("sky_backgrounds", [])
+    marks = await asyncio.to_thread(_failure_marks, directory, observations) if sky_backgrounds else []
     return Night(directory, data["sessions"], observations, data["pointing_errors"],
                  data["pointing_history"], lines, missing, current_session_id,
-                 data.get("aerosol_depths", []), data.get("sky_backgrounds", []))
+                 data.get("aerosol_depths", []), sky_backgrounds, marks)
 
 
 # --- The comment ---------------------------------------------------------
@@ -662,6 +741,162 @@ def _comment_pages(night: Night, comments: Comments) -> list[Figure]:
     return figures
 
 
+def _place_names(ax, points: list[tuple[datetime, float]], names: list[tuple[datetime, float, str]]) -> None:
+    """Writes the names above their points, the highest first, a little
+    higher when needed, leaving out one that would still touch a name already
+    written, a point, or the plot's edge. The
+    axes' limits must be final."""
+    size = 7.5
+    scale = ax.figure.dpi / 72
+    to_px = lambda t, y: ax.transData.transform((mdates.date2num(t), y))  # noqa: E731
+    dots = [to_px(t, y) for t, y in points]
+    area = ax.get_window_extent()
+    taken: list[tuple[float, float, float, float]] = []
+    margin = 4 * scale   # about a marker's radius
+
+    def free(box) -> bool:
+        if box[0] < area.x0 or box[2] > area.x1 or box[3] > area.y1:
+            return False
+        if any(box[0] < b[2] and b[0] < box[2] and box[1] < b[3] and b[1] < box[3] for b in taken):
+            return False
+        return not any(box[0] - margin < x < box[2] + margin and box[1] - margin < v < box[3] + margin
+                       for x, v in dots)
+
+    for t, y, name in sorted(names, key=lambda n: -n[1]):
+        px, py = to_px(t, y)
+        half = 0.32 * size * len(name) * scale
+        for offset in (6, 9, 12):   # points above the marker
+            bottom = py + offset * scale
+            box = (px - half, bottom, px + half, bottom + size * scale)
+            if free(box):
+                taken.append(box)
+                ax.annotate(name, (t, y), xytext=(0, offset), textcoords="offset points", ha="center",
+                            fontsize=size, color=SKY_NAME)
+                break
+
+
+def _draw_moon_phase(fig: Figure, at: datetime) -> None:
+    """The Moon's disc at the top right of the page, with its lit part as seen
+    from the northern hemisphere (right side when waxing; the disc's tilt in
+    the sky is not shown), its illuminated fraction and an arrow, up when it
+    is waxing and down when it is waning."""
+    lit = moon_illuminated_fraction(at)
+    waxing = moon_illuminated_fraction(at + timedelta(hours=1)) > lit
+    radius = 17
+    angles = np.linspace(-np.pi / 2, np.pi / 2, 60)
+    side = 1 if waxing else -1
+    x = side * np.concatenate([np.cos(angles), (1 - 2 * lit) * np.cos(angles[::-1])])   # limb, then terminator
+    y = np.concatenate([np.sin(angles), np.sin(angles[::-1])])
+    area = DrawingArea(2 * radius, 2 * radius)
+    area.add_artist(Circle((radius, radius), radius, facecolor=MOON_DARK, edgecolor="none"))
+    area.add_artist(Polygon(radius + radius * np.column_stack([x, y]), facecolor=MOON_LIT, edgecolor="none"))
+    area.add_artist(Circle((radius, radius), radius, facecolor="none", edgecolor=MOON_DARK, lw=0.8))
+    fig.add_artist(AnnotationBbox(area, (0.90, 0.945), xycoords="figure fraction", frameon=False))
+    fig.text(0.862, 0.945, f"Moon {100 * lit:.0f} % {'↗' if waxing else '↘'}", ha="right", va="center",
+             fontsize=10, color=INK)
+
+
+def _sky_page(night: Night) -> Figure:
+    """The sky background through the night, above the Sun, Moon and target."""
+    names = {o.id: o.name for o in night.observations}
+    series: dict[str, list[dict]] = {}
+    for r in night.sky_backgrounds:
+        series.setdefault(r["observation_id"], []).append({**r, "at": _time(r["measured_at"])})
+    rows = [r for items in series.values() for r in items]
+    marks = night.failure_marks
+    times = [r["at"] for r in rows] + [m.at for m in marks]
+    start, end = min(times) - timedelta(minutes=25), max(times) + timedelta(minutes=25)
+
+    fig = Figure(figsize=PAGE_SIZE)
+    fig.text(0.06, 0.965, f"Night {night.date} — sky background", fontsize=16, weight="bold", color=INK, va="top")
+    fig.text(0.06, 0.935, "Measured on the guide images. Times in UT.", fontsize=9, color=INK2, va="top")
+    _draw_moon_phase(fig, start + (end - start) / 2)
+    top = fig.add_axes([0.09, 0.53, 0.85, 0.34])
+    low = fig.add_axes([0.09, 0.12, 0.85, 0.32])
+
+    single = [m for m in marks if m.count == 1]
+    several = [m for m in marks if m.count > 1]
+
+    def crosses(ax, value) -> None:
+        for items, color, label in ((single, FAILED_RED, "failed target"),
+                                    (several, INK, "several failures in a row (×count)")):
+            shown = [m for m in items if value(m) is not None]
+            if shown:
+                ax.scatter([m.at for m in shown], [value(m) for m in shown], marker="X", s=48, color=color,
+                           edgecolor="white", lw=0.7, zorder=5, label=label)
+            for m in shown:
+                if m.count > 1:
+                    ax.annotate(f"×{m.count}", (m.at, value(m)), xytext=(0, -11), textcoords="offset points", ha="center",
+                                fontsize=7.5, color=INK, weight="bold", zorder=6)
+
+    def moon_up(r: dict) -> bool:
+        return r.get("moon_alt_deg") is None or r["moon_alt_deg"] > CURVE_MIN_ALTITUDE_DEG
+
+    def pairs(ax, key, color, keep=lambda r: True, width=1.8) -> None:
+        for items in series.values():
+            items = [r for r in items if keep(r)]
+            ax.plot([r["at"] for r in items], [r[key] for r in items], color=color, lw=width, alpha=0.45, zorder=2)
+
+    # The level.
+    pairs(top, "rate_adu_s_arcsec2", SKY_BLUE)
+    for final, face, label in ((False, "white", "before the exposures"), (True, SKY_BLUE, "after the exposures")):
+        shown = [r for r in rows if (r["role"] == "end") == final]
+        if shown:
+            top.scatter([r["at"] for r in shown], [r["rate_adu_s_arcsec2"] for r in shown], s=26, facecolor=face,
+                        edgecolor=SKY_BLUE, lw=1.3, zorder=3, label=label)
+    crosses(top, lambda m: m.rate)
+    levels = [(r["at"], r["rate_adu_s_arcsec2"]) for r in rows] + [(m.at, m.rate) for m in marks if m.rate is not None]
+    top.set_ylim(min(0.0, min(y for _, y in levels)), 1.12 * max(max(y for _, y in levels), 0.1))
+    references = sorted({r["reference_rate"] for r in rows if r.get("reference_rate")})
+    for reference in references:
+        top.axhline(reference, color=INK2, lw=0.9, ls="--", zorder=1)
+        top.annotate(f"perfect sky {reference:g}", (1, reference), xycoords=("axes fraction", "data"),
+                     xytext=(-3, -3), textcoords="offset points", ha="right", va="top", fontsize=7.5, color=INK2,
+                     path_effects=HALO, zorder=6)
+    top.set_title("Sky background (ADU/s/arcsec²)", loc="left", fontsize=10, color=INK)
+
+    # The altitudes.
+    grid = [start + timedelta(minutes=5 * i) for i in range(int((end - start).total_seconds() // 300) + 1)]
+
+    for position, color, width, body in ((moon_equatorial_deg, MOON_ORANGE, 2, "Moon"),
+                                         (sun_equatorial_deg, SUN_YELLOW, 2.5, "Sun")):
+        heights = [altitude_deg(*position(t), SITE_LATITUDE_DEG, SITE_LONGITUDE_DEG, t) for t in grid]
+        shown = [h if h > CURVE_MIN_ALTITUDE_DEG else np.nan for h in heights]
+        if not np.all(np.isnan(shown)):
+            low.plot(grid, shown, color=color, lw=width, label=f"{body} altitude (above {CURVE_MIN_ALTITUDE_DEG}°)")
+            peak = int(np.nanargmax(shown))   # the name is written over the curve's highest point
+            side = "left" if peak < 0.1 * len(grid) else "right" if peak > 0.9 * len(grid) else "center"
+            low.annotate(body, (grid[peak], shown[peak]), xytext=(0, 5), textcoords="offset points", ha=side,
+                         fontsize=8, weight="bold", color=color, path_effects=HALO, zorder=6)
+    for key, color, marker, label, keep in (
+            ("target_alt_deg", SKY_BLUE, "^", "target altitude", lambda r: True),
+            ("moon_distance_deg", DISTANCE_GREEN, "s", "target–Moon distance", moon_up)):
+        shown = [r for r in rows if keep(r)]
+        if shown:
+            pairs(low, key, color, keep)
+            low.scatter([r["at"] for r in shown], [r[key] for r in shown], s=14, color=color, marker=marker,
+                        zorder=3, label=label)
+    crosses(low, lambda m: m.altitude_deg)
+    low.axhline(0, color=INK2, lw=0.8)
+    low.set_title("Sun, Moon and target (degrees)", loc="left", fontsize=10, color=INK)
+
+    for ax in (top, low):
+        ax.set_xlim(start, end)
+        ax.grid(axis="y", color=GRID_INK, lw=0.7)
+        ax.set_axisbelow(True)
+        for side in ("top", "right", "left"):
+            ax.spines[side].set_visible(False)
+        ax.spines["bottom"].set_color(FRAME)
+        ax.tick_params(length=0, labelsize=8, colors=INK2)
+        locator = mdates.AutoDateLocator(minticks=4, maxticks=16, tz=timezone.utc)
+        ax.xaxis.set_major_locator(locator)
+        ax.xaxis.set_major_formatter(mdates.DateFormatter("%H:%M", tz=timezone.utc))
+        ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.07), frameon=False, ncol=3, fontsize=8)
+    _place_names(top, levels, [(items[-1]["at"], items[-1]["rate_adu_s_arcsec2"], names.get(key, ""))
+                               for key, items in series.items()])
+    return fig
+
+
 def write_pdf(path: Path, night: Night, comments: Comments, budget: NightBudget | None) -> int:
     """Writes the report; returns its page count."""
     colors = _program_colors(night)
@@ -673,6 +908,11 @@ def write_pdf(path: Path, night: Night, comments: Comments, budget: NightBudget 
         _thumbnail_page(fig, night, budget, chunk, colors, page)
         figures.append(fig)
     figures += _comment_pages(night, comments)
+    if night.sky_backgrounds:
+        try:
+            figures.append(_sky_page(night))
+        except Exception as e:  # noqa: BLE001 -- the rest of the report is still written
+            log.warning(f"[NIGHT_REPORT] Sky background page not drawn: {type(e).__name__}: {e}")
     if budget is not None and budget.segments:
         fig = Figure(figsize=PAGE_SIZE)
         draw_budget_page(fig, night.directory.name, budget)

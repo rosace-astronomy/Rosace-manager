@@ -31,7 +31,9 @@ Output: one INFO line, one row per image in rosace.db's sky_background table,
 casier reduction_data["sky_background"] = {images: [{role, file, rate, ratio,
 dmag}], rate, ratio, dmag, reference} (the end image's values, else the
 after-settle one's), read by the summary and the BeSS validation page. Never
-blocking: a missing image or dark is a warning, that image not recorded.
+blocking: a missing image or dark is a warning, that image not recorded. The
+measurement itself is in the core module sky_level.py, shared with the night
+report.
 """
 
 from __future__ import annotations
@@ -39,117 +41,22 @@ from __future__ import annotations
 DISPLAY_NAME = "Sky-level"
 
 import logging
-import math
-from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import numpy as np
 from astropy.io import fits
-from astropy.stats import sigma_clipped_stats
 
-from ....astro_math import altitude_deg, azimuth_deg, moon_state, sun_equatorial_deg
-from ....config import SITE_LATITUDE_DEG, SITE_LONGITUDE_DEG, SUBPLUGIN_PARAMS
+from ....config import SUBPLUGIN_PARAMS
 from ....database import db_insert_sky_background
 from ....models import Observation
+from ....sky_level import (METHOD_VERSION, camera_setup, indicator, measure_background, raw_name, setup_matches,
+                          sky_conditions)
 from ...sub_plugin_base import SubPlugin
 
 log = logging.getLogger("spectro.subplugin.sky_background")
 
-# Bump only when a change alters a measured value.
-METHOD_VERSION = 1
-
-EDGE_PX = 60
-STEP = 2
-CLIP_SIGMA = 3.0
-CLIP_ITERATIONS = 5
-
 # The guide images measured: (casier, role), the end image first (the summary's value).
 IMAGES = (("stop_phd2_guiding", "end"), ("focus", "after_settle"))
-
-
-@dataclass
-class Background:
-    mean_adu: float              # raw - dark, before the temperature correction
-    noise_adu: float
-    correction_adu: float | None
-    temp_image_c: float | None
-    temp_dark_c: float | None
-    temp_source: str | None      # "env", "focuser" or None
-    rate: float                  # ADU / s / arcsec^2, corrected
-
-
-def _temperatures(image_header: fits.Header, dark_header: fits.Header) -> tuple[float | None, float | None, str | None]:
-    for card, source in (("ENV-TEMP", "env"), ("FOCUSTEM", "focuser")):
-        if image_header.get(card) is not None and dark_header.get(card) is not None:
-            return float(image_header[card]), float(dark_header[card]), source
-    return None, None, None
-
-
-def measure_background(raw: np.ndarray, dark: np.ndarray, image_header: fits.Header, dark_header: fits.Header,
-                       coefficient: float | None, sampling_arcsec: float) -> Background:
-    """The sky background of one guide image (raw frame and the dark median
-    with their headers). coefficient: ADU per second per degree C (None: no
-    temperature correction)."""
-    exposure = float(image_header["EXPTIME"])
-    if exposure <= 0:
-        raise ValueError(f"EXPTIME {exposure}")
-    if raw.shape != dark.shape:
-        raise ValueError(f"image {raw.shape} and dark {dark.shape} differ in size")
-    difference = (raw.astype(np.float64) - dark.astype(np.float64))[EDGE_PX:-EDGE_PX:STEP, EDGE_PX:-EDGE_PX:STEP]
-    mean, _median, noise = sigma_clipped_stats(difference, sigma=CLIP_SIGMA, maxiters=CLIP_ITERATIONS)
-    temp_image, temp_dark, source = _temperatures(image_header, dark_header)
-    correction = None
-    if source is not None and coefficient is not None:
-        correction = float(coefficient) * exposure * (temp_dark - temp_image)
-    rate = (float(mean) + (correction or 0.0)) / exposure / sampling_arcsec ** 2
-    return Background(float(mean), float(noise), correction, temp_image, temp_dark, source, rate)
-
-
-def indicator(rate: float, reference: float | None) -> tuple[float | None, float | None]:
-    """(ratio, dmag) of a level against the perfect-sky reference; (None,
-    None) without a reference or for a level <= 0 (no magnitude)."""
-    if not reference or rate <= 0:
-        return None, None
-    ratio = rate / reference
-    return ratio, 2.5 * math.log10(ratio)
-
-
-def _setup(header: fits.Header) -> dict:
-    return {"camera": header.get("INSTRUME"), "gain": header.get("GAIN"), "offset": header.get("OFFSET"),
-            "binning": header.get("XBINNING")}
-
-
-def setup_matches(header: fits.Header, reference_setup: dict | None) -> bool:
-    """Whether the image was taken with the camera setup the reference was
-    measured for (each key declared in reference_setup must match)."""
-    if not reference_setup:
-        return True
-    actual = _setup(header)
-    for key, expected in reference_setup.items():
-        value = actual.get(key)
-        if key == "camera":
-            if str(value or "").strip() != str(expected).strip():
-                return False
-        elif value is None or float(value) != float(expected):
-            return False
-    return True
-
-
-def _raw_name(name: str) -> str:
-    return "GUIDING_RAW_" + name[len("GUIDING_"):] if name.startswith("GUIDING_") else "RAW_" + name
-
-
-def _conditions(target, at: datetime) -> dict:
-    sun_ra, sun_dec = sun_equatorial_deg(at)
-    moon = moon_state(target.ra, target.dec, SITE_LATITUDE_DEG, SITE_LONGITUDE_DEG, at)
-    return {
-        "target_alt_deg": round(altitude_deg(target.ra, target.dec, SITE_LATITUDE_DEG, SITE_LONGITUDE_DEG, at), 2),
-        "target_az_deg": round(azimuth_deg(target.ra, target.dec, SITE_LATITUDE_DEG, SITE_LONGITUDE_DEG, at), 2),
-        "moon_illumination": round(moon.illumination, 3), "moon_distance_deg": round(moon.distance_deg, 2),
-        "moon_alt_deg": round(moon.altitude_deg, 2),
-        "sun_alt_deg": round(altitude_deg(sun_ra, sun_dec, SITE_LATITUDE_DEG, SITE_LONGITUDE_DEG, at), 2),
-    }
 
 
 class SkyBackgroundPlugin(SubPlugin):
@@ -183,7 +90,7 @@ class SkyBackgroundPlugin(SubPlugin):
             if not image:
                 continue
             try:
-                with fits.open(session_dir / _raw_name(image)) as hdul:
+                with fits.open(session_dir / raw_name(image)) as hdul:
                     raw, header = hdul[0].data, hdul[0].header.copy()
                 result = measure_background(raw, dark, header, dark_header, coefficient, sampling)
             except Exception as error:  # noqa: BLE001
@@ -191,7 +98,7 @@ class SkyBackgroundPlugin(SubPlugin):
                 continue
             ratio = dmag = None
             if reference and not setup_matches(header, reference_setup):
-                log.warning(f"[SKY_BACKGROUND] {image}: camera setup {_setup(header)} is not the one the "
+                log.warning(f"[SKY_BACKGROUND] {image}: camera setup {camera_setup(header)} is not the one the "
                             f"perfect-sky reference was measured for ({reference_setup}) -- level recorded, no indicator")
             else:
                 ratio, dmag = indicator(result.rate, reference)
@@ -212,7 +119,7 @@ class SkyBackgroundPlugin(SubPlugin):
                 "naxis1": raw.shape[1], "naxis2": raw.shape[0], "sampling_arcsec": sampling,
                 "reference_rate": reference if ratio is not None else None,
                 "ratio": None if ratio is None else round(ratio, 4), "dmag": None if dmag is None else round(dmag, 3),
-                **_conditions(target, middle), "method_version": METHOD_VERSION,
+                **sky_conditions(target, middle), "method_version": METHOD_VERSION,
             }
             await db_insert_sky_background(row)
             measured.append(row)

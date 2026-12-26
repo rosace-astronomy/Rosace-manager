@@ -1411,3 +1411,12 @@ CALSPEC first: a plain A0V compared with a typical A0V spectrum gives its own co
 
 CAMS (Open-Meteo, the CAMS global forecast) is recorded beside each measurement, for comparison only: over the six December nights it stayed between 0.03 and 0.05 while τ went from 0 to 0.15 — its ~40 km cell lies at 261 m, so its column includes the valley's aerosols under our 955 m, and at night it is a model run forward from daytime analyses. It is the only online value that exists at night, hence worth comparing over the months. The site position is rounded to 0.1° before being sent.
 
+## 2026-12-26 — Sky background page in the night report
+
+*Relates to: "The night report" and "Sky background" in CLAUDE.md (`night_report.py`, `sky_level.py`).*
+
+Asked by the user after a chart drawn by hand for the night of 2026-12-25 (30 successes, 12 failures after the 17:52 UT restart): with the altitudes below the level, it showed at once that the 12 failures were all between 20° and 42° of altitude, and that the jumps of the level came from the change of target (distance to the Moon, altitude), not from the sky. A middle panel in magnitudes was drawn and dropped: it repeated the first one.
+
+Failures are on both panels, so that an abnormal level (clouds) stands out against the neighbouring successes. They never reach the reduction, so their level is measured when the report is written, and not recorded: the `sky_background` table stays that of the reduction step. The user's idea for overcast nights (up to 576 failures): one cross of another colour for several failures in a row. A single cross for a whole overcast night would have hidden how the sky changed, hence the 30-minute slices; three failures, the comment's own threshold for a burst. The measurement moved from the sub-plugin to the core module `sky_level.py`, since the report must not import a sub-plugin; no measured value changed.
+
+The Moon's phase was then added as a disc at the top right of the page: the altitude curve implies it, but only after some thought (user). A small disc on the curve itself was tried and dropped: it hides points and disappears when the Moon stays low. An arrow (↗/↘) rather than « waxing »/« waning », words the user did not know.

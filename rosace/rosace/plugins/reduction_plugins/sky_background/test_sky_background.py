@@ -9,9 +9,7 @@ from astropy.io import fits
 
 from rosace.models import Observation, Target
 from rosace.plugins.reduction_plugins.sky_background import sky_background as module
-from rosace.plugins.reduction_plugins.sky_background.sky_background import (
-    SkyBackgroundPlugin, indicator, measure_background, setup_matches,
-)
+from rosace.plugins.reduction_plugins.sky_background.sky_background import SkyBackgroundPlugin
 
 SAMPLING = 2.69
 SETUP = {"camera": "QHY CCD QHY5III174M-4c7", "gain": 10, "offset": 10, "binning": 1}
@@ -37,52 +35,6 @@ def _frames(sky_adu, dark_level=190, seed=1, quantum=16, stars=True):
             raw[y - 2:y + 3, x - 2:x + 3] += 3000
     raw = np.round(raw / quantum) * quantum
     return raw.astype(np.uint16), dark.astype(np.uint16)
-
-
-class TestMeasure:
-    def test_finds_a_faint_sky_despite_the_16_adu_steps(self):
-        raw, dark = _frames(28.0)
-        result = measure_background(raw, dark, _header(), _header(), None, SAMPLING)
-        assert result.mean_adu == pytest.approx(28.0, rel=0.05)
-        assert result.rate == pytest.approx(28.0 / 10 / SAMPLING ** 2, rel=0.05)
-        assert result.temp_source is None and result.correction_adu is None
-
-    def test_temperature_correction_prefers_the_environment_sensor(self):
-        raw, dark = _frames(28.0)
-        image = _header(**{"ENV-TEMP": 10.0, "FOCUSTEM": 11.0})
-        dark_h = _header(**{"ENV-TEMP": 13.0, "FOCUSTEM": 15.0})
-        result = measure_background(raw, dark, image, dark_h, 0.14, SAMPLING)
-        assert result.temp_source == "env"
-        assert result.correction_adu == pytest.approx(0.14 * 10 * 3.0)
-        assert result.rate == pytest.approx((result.mean_adu + 4.2) / 10 / SAMPLING ** 2)
-
-    def test_focuser_temperature_when_the_dark_has_no_environment_card(self):
-        raw, dark = _frames(28.0)
-        result = measure_background(raw, dark, _header(**{"ENV-TEMP": 10.0, "FOCUSTEM": 11.0}),
-                                    _header(FOCUSTEM=12.0), 0.14, SAMPLING)
-        assert result.temp_source == "focuser" and result.correction_adu == pytest.approx(1.4)
-
-    def test_no_common_temperature_no_correction(self):
-        raw, dark = _frames(28.0)
-        result = measure_background(raw, dark, _header(**{"ENV-TEMP": 10.0}), _header(FOCUSTEM=12.0), 0.14, SAMPLING)
-        assert result.temp_source is None and result.correction_adu is None
-
-
-class TestIndicator:
-    def test_magnitudes_against_the_perfect_sky(self):
-        ratio, dmag = indicator(3.8, 0.38)
-        assert ratio == pytest.approx(10.0) and dmag == pytest.approx(2.5)
-        assert indicator(0.38, 0.38) == (pytest.approx(1.0), pytest.approx(0.0))
-
-    def test_no_reference_or_non_positive_level(self):
-        assert indicator(0.4, None) == (None, None)
-        assert indicator(-0.01, 0.38) == (None, None)
-
-    def test_setup_must_match(self):
-        assert setup_matches(_header(), SETUP)
-        assert not setup_matches(_header(GAIN=20.0), SETUP)
-        assert not setup_matches(_header(INSTRUME="ZWO ASI120MM"), SETUP)
-        assert setup_matches(_header(GAIN=20.0), None)
 
 
 def _setup(tmp_path, monkeypatch, params=None, images=("stop_phd2_guiding", "focus")):

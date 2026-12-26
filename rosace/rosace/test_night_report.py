@@ -8,11 +8,13 @@ import numpy as np
 import pytest
 import yaml
 from astropy.io import fits
+from matplotlib.figure import Figure
 
 from rosace import database as db_mod
 from rosace.database import db_init
-from rosace.night_report import (Night, ObsInfo, analyse, build_night_report, failure_cause,
-                                 rebuild_night_report, write_pdf)
+from rosace import night_report as module
+from rosace.night_report import (FailureMark, Night, ObsInfo, _draw_moon_phase, _sky_page, analyse,
+                                 build_night_report, failure_cause, failure_groups, rebuild_night_report, write_pdf)
 
 T0 = datetime(2026, 12, 12, 18, 0, 0, tzinfo=timezone.utc)
 
@@ -218,3 +220,89 @@ async def test_rebuild_unknown_night(tmp_path):
     await db_init()
     with pytest.raises(RuntimeError, match="no session"):
         await rebuild_night_report("1999-01-01")
+
+
+def _groups(*observations):
+    return [len(g) for g in failure_groups(list(observations))]
+
+
+def test_failure_groups():
+    failed = lambda m: _obs(m, "failed")  # noqa: E731
+    assert _groups(failed(0), failed(4)) == [1, 1]
+    assert _groups(failed(0), failed(4), failed(8)) == [3]
+    # A success cuts the run.
+    assert _groups(failed(0), failed(4), _obs(8), failed(20), failed(24)) == [1, 1, 1, 1]
+    # A long run: slices of 30 minutes, a short last one stays failure by failure.
+    assert _groups(*[failed(10 * i) for i in range(10)]) == [4, 4, 1, 1]
+
+
+def test_failure_mark_uses_the_middle_failure_then_the_next_with_an_image(tmp_path, monkeypatch):
+    group = [_obs(5 * i, "failed", yaml_file=f"{i}.yaml") for i in range(4)]
+    for i in range(4):
+        (tmp_path / f"{i}.yaml").write_text(yaml.safe_dump({"scheduler_data": {"target": {"ra": 10.0 * i, "dec": 80.0}}}))
+    at = group[3].created + timedelta(seconds=30)
+    monkeypatch.setattr(module, "measure_attempt",
+                        lambda directory, start, end: (at, 2.5) if start == group[3].created else None)
+    mark = module._failure_mark(tmp_path, group)
+    assert (mark.at, mark.count, mark.rate) == (at, 4, 2.5) and mark.altitude_deg is not None
+    # No image at all: the middle failure, an altitude but no level.
+    monkeypatch.setattr(module, "measure_attempt", lambda *a: None)
+    mark = module._failure_mark(tmp_path, group)
+    assert mark.at == group[2].created and mark.rate is None and mark.altitude_deg is not None
+
+
+def _sky_night(tmp_path, reference=0.38):
+    observations = [_obs(0, name="10 Lac"), _obs(30, name="zet Tau")]
+    night = _night(observations, tmp_path)
+    for o, rate in zip(observations, (0.6, 2.7)):
+        for minutes, role in ((2, "after_settle"), (7, "end")):
+            night.sky_backgrounds.append({
+                "observation_id": o.id, "role": role, "measured_at": (o.created + timedelta(minutes=minutes)).isoformat(),
+                "rate_adu_s_arcsec2": rate, "reference_rate": reference, "dmag": 1.0 if reference else None,
+                "target_alt_deg": 50.0, "moon_distance_deg": 90.0, "moon_illumination": 0.93})
+    night.failure_marks = [FailureMark(T0 + timedelta(minutes=15), 1, 30.0, 1.5),
+                           FailureMark(T0 + timedelta(minutes=20), 12, 25.0, None)]
+    return night
+
+
+@pytest.mark.parametrize("reference", [0.38, None])
+def test_sky_page(tmp_path, reference):
+    top, low = _sky_page(_sky_night(tmp_path, reference)).axes
+    texts = [t.get_text() for t in top.texts]
+    assert {"10 Lac", "zet Tau"} <= set(texts) and ("perfect sky 0.38" in texts) == bool(reference)
+    legend = [t.get_text() for t in top.get_legend().get_texts()]
+    assert "failed target" in legend and not any("several" in x for x in legend)   # not measured: bottom only
+    assert "×12" in [t.get_text() for t in low.texts]
+
+
+@pytest.mark.parametrize("moon_dec, drawn", [(80.0, True), (-80.0, False)])
+def test_moon_drawn_only_above_minus_20_degrees(tmp_path, monkeypatch, moon_dec, drawn):
+    monkeypatch.setattr(module, "SITE_LATITUDE_DEG", 45.0)
+    monkeypatch.setattr(module, "moon_equatorial_deg", lambda t: (0.0, moon_dec))
+    night = _sky_night(tmp_path)
+    for r in night.sky_backgrounds:
+        r["moon_alt_deg"] = 30.0 if drawn else -35.0
+    legend = [t.get_text() for t in _sky_page(night).axes[1].get_legend().get_texts()]
+    assert any("Moon altitude" in x for x in legend) == drawn
+    assert ("target–Moon distance" in legend) == drawn and "target altitude" in legend
+
+
+@pytest.mark.parametrize("day, arrow", [(14, "↗"), (28, "↘")])   # new Moon on 2026-12-09, full on 12-24
+def test_moon_phase(day, arrow):
+    fig = Figure()
+    _draw_moon_phase(fig, datetime(2026, 12, day, 22, tzinfo=timezone.utc))
+    text = fig.texts[0].get_text()
+    assert text.startswith("Moon ") and text.endswith(f"% {arrow}")
+
+
+def test_sky_page_only_with_measurements_and_never_blocking(tmp_path, monkeypatch, caplog):
+    night = _sky_night(tmp_path)
+    night.directory.mkdir()
+    path = tmp_path / "report.pdf"
+    assert write_pdf(path, night, analyse(night), None) == 3    # thumbnails, comment, sky
+    monkeypatch.setattr(module, "_sky_page", lambda night: 1 / 0)
+    assert write_pdf(path, night, analyse(night), None) == 2
+    assert "Sky background page not drawn" in caplog.text
+    night.sky_backgrounds = []
+    caplog.clear()
+    assert write_pdf(path, night, analyse(night), None) == 2 and not caplog.text
