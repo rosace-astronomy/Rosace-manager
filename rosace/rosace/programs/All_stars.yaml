@@ -1,5 +1,5 @@
 # ── Program: All stars ────────────────────────────────────────────────────────
-# Same pipeline as Be_stars for now.
+# Same pipeline as Be_stars, without the BeSS validation.
 # Never active (no scheduler block, no time share): only the manual list triggers its
 # observations (e.g. Vega at the start of every night, as a long-term test).
 
@@ -15,6 +15,7 @@ sequencer:
   - pointing_72ed                # PHD2 guiding, star put on the slit in force
   - focus                        # Guiding-camera focus sharpness measurement (diagnostic only)
   - star_spectra_acquisition     # Science exposure acquisition (switches spectro to SKY)
+  - wide_field_acquisition       # Wide-field image with the pointing camera, still on target, never blocking
   - stop_phd2_guiding            # Stops guiding (PHD2) -- unnecessary/lost during darks/bias
   - dark_acquisition             # Darks (session/library/camera) -- before the SKY reset below
   - bias_acquisition             # Bias (session/camera) -- before the SKY reset below
@@ -22,8 +23,30 @@ sequencer:
   - flat_acquisition             # Flats (session/camera) -- before the SKY reset below
   - spectro_light_source_to_sky  # Resets the spectroscope to SKY (safety at end of observation)
 reduction:
-  - calculate_flux  # Flux of every raw science sub-exposure (casier + spectrum_flux table), never blocking
-  - sky_background  # Sky background level on the guide images (after settle, end), never blocking
-  - export_demetra  # Demetra .obs.srl + ZIP export, in parallel with the chain above
+  - calculate_flux      # Flux of every raw science sub-exposure (casier + spectrum_flux table), never blocking
+  - master_bias         # Master bias
+  - master_dark         # Master dark (keeps its bias)
+  - master_flat         # Master flat
+  - preproc_target      # Science frames corrected with the masters
+  - preproc_calib       # Calibration-lamp frames corrected with the masters
+  - tilt                # Tilt measured on the target, removed from target and lamp
+  - smile               # Smile measured on the lamp, removed from lamp and target
+  - extract             # 1D spectrum of each frame
+  - stack               # Stacking of the 1D spectra
+  - dispersion_law      # Pixel-to-wavelength law of the lamp series (reused if already computed)
+  - snr                 # Signal-to-noise ratio (DER_SNR) of the stacked spectrum, per wavelength zone, never blocking
+  - guiding_stats       # Guiding RMS and largest error (PHD2 guide log, after settling), never blocking
+  - sky_background      # Sky background level on the guide images (after settle, end), never blocking
+  - lambda_calibration  # Law applied, constant wavelength step
+  - response            # Instrumental response correction
+  - atmosphere          # Atmospheric extinction removed (Rayleigh, ozone, aerosols) at the air mass
+  - scaling             # Division by the mean level in a wavelength zone (set to 1)
+  - crop                # Wavelength bounds
+  - write_spectrum      # Final 1D FITS with BeSS keywords
+  - plot_spectrum       # PNG / PDF / SVG plot
+  - fripon_image        # FRIPON all-sky image of the observation, target marked, never blocking
+  - wide_field_image    # Pointing camera's wide-field image, plate-solved, target marked, never blocking
+  - summary             # Few-page PDF showing how the observation went
+  - export_demetra      # Demetra .obs.srl + ZIP export, in parallel with the chain above
 
 sharing: blank_share

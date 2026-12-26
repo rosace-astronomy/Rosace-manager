@@ -9,6 +9,9 @@ are listed, newest first. The reasons behind the changes are in
 
 ### Changed
 
+- The All_stars program takes the wide-field image and runs the whole
+  native reduction (final spectrum, plots, summary), like Be_stars but
+  without the BeSS validation.
 - The guide image taken by the focus measurement, right after PHD2 settles
   and before the science exposures, is named after the star
   (`GUIDING_<star>_10s_...`) and recorded in the observation file.
