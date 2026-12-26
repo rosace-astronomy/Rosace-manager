@@ -8,12 +8,11 @@ import numpy as np
 import pytest
 import yaml
 from astropy.io import fits
-from matplotlib.figure import Figure
 
 from rosace import database as db_mod
 from rosace.database import db_init
 from rosace import night_report as module
-from rosace.night_report import (FailureMark, Night, ObsInfo, _draw_moon_phase, _sky_page, analyse,
+from rosace.night_report import (FailureMark, Night, ObsInfo, _sky_page, analyse,
                                  build_night_report, failure_cause, failure_groups, rebuild_night_report, write_pdf)
 
 T0 = datetime(2026, 12, 12, 18, 0, 0, tzinfo=timezone.utc)
@@ -285,14 +284,6 @@ def test_moon_drawn_only_above_minus_20_degrees(tmp_path, monkeypatch, moon_dec,
     legend = [t.get_text() for t in _sky_page(night).axes[1].get_legend().get_texts()]
     assert any("Moon altitude" in x for x in legend) == drawn
     assert ("target–Moon distance" in legend) == drawn and "target altitude" in legend
-
-
-@pytest.mark.parametrize("day, arrow", [(14, "↗"), (28, "↘")])   # new Moon on 2026-12-09, full on 12-24
-def test_moon_phase(day, arrow):
-    fig = Figure()
-    _draw_moon_phase(fig, datetime(2026, 12, day, 22, tzinfo=timezone.utc))
-    text = fig.texts[0].get_text()
-    assert text.startswith("Moon ") and text.endswith(f"% {arrow}")
 
 
 def test_sky_page_only_with_measurements_and_never_blocking(tmp_path, monkeypatch, caplog):

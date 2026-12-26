@@ -29,6 +29,7 @@ are listed, newest first. The reasons behind the changes are in
   above the altitudes of the Moon, the Sun and the targets. Failed targets
   are red crosses; three failures in a row or more are one black cross with
   their count, per half hour. The Moon's phase is drawn at the top.
+- The observation summary shows the Moon's phase in its header.
 - An environment sensor (INDI weather interface, role `environment`) is read
   at every guide image and guiding dark (`ENV-TEMP`, `ENV-HUM`, `ENV-DEWP`
   header cards) and at every observation (`env_temp_c`,

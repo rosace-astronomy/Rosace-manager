@@ -53,14 +53,13 @@ from matplotlib import dates as mdates
 from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
-from matplotlib.offsetbox import AnnotationBbox, DrawingArea
-from matplotlib.patches import Circle, Polygon, Rectangle
+from matplotlib.patches import Rectangle
 from matplotlib.patheffects import withStroke
 
-from .astro_math import (altitude_deg, angular_separation_deg, moon_equatorial_deg, moon_illuminated_fraction,
-                         sun_equatorial_deg)
+from .astro_math import altitude_deg, angular_separation_deg, moon_equatorial_deg, sun_equatorial_deg
 from .config import OBSERVATORY, SITE_LATITUDE_DEG, SITE_LONGITUDE_DEG, SITE_NAME
 from .database import db_get_night_report_data, db_get_night_session_dirs
+from .moon_phase import draw_moon_phase
 from .session_log_extractor import read_log_lines
 from .sky_level import measure_attempt
 from .time_budget import NightBudget, draw_budget_page, load_night_budget
@@ -76,7 +75,6 @@ PROGRAM_COLORS = ["#257de0", "#f47230", "#2a9d5c", "#b8326b", "#8e6bbf", "#c9a22
 INK, INK2, GRID_INK, FRAME, ALERT = "#191919", "#666666", "#e4e4e4", "#b5b5b5", "#c0392b"
 SKY_BLUE, SKY_NAME, MOON_ORANGE, DISTANCE_GREEN, SUN_YELLOW, FAILED_RED = (
     "#2a78d6", "#1b64be", "#eb6834", "#1baf7a", "#f2a600", "#d62728")
-MOON_LIT, MOON_DARK = "#f6e7b0", "#4a4a48"   # the phase's disc
 HALO = [withStroke(linewidth=2.5, foreground="white")]   # keeps a text readable over a line
 CURVE_MIN_ALTITUDE_DEG = -20       # the Moon and the Sun are drawn above this altitude only
 H_ALPHA_ANGSTROM = 6562.8
@@ -775,27 +773,6 @@ def _place_names(ax, points: list[tuple[datetime, float]], names: list[tuple[dat
                 break
 
 
-def _draw_moon_phase(fig: Figure, at: datetime) -> None:
-    """The Moon's disc at the top right of the page, with its lit part as seen
-    from the northern hemisphere (right side when waxing; the disc's tilt in
-    the sky is not shown), its illuminated fraction and an arrow, up when it
-    is waxing and down when it is waning."""
-    lit = moon_illuminated_fraction(at)
-    waxing = moon_illuminated_fraction(at + timedelta(hours=1)) > lit
-    radius = 17
-    angles = np.linspace(-np.pi / 2, np.pi / 2, 60)
-    side = 1 if waxing else -1
-    x = side * np.concatenate([np.cos(angles), (1 - 2 * lit) * np.cos(angles[::-1])])   # limb, then terminator
-    y = np.concatenate([np.sin(angles), np.sin(angles[::-1])])
-    area = DrawingArea(2 * radius, 2 * radius)
-    area.add_artist(Circle((radius, radius), radius, facecolor=MOON_DARK, edgecolor="none"))
-    area.add_artist(Polygon(radius + radius * np.column_stack([x, y]), facecolor=MOON_LIT, edgecolor="none"))
-    area.add_artist(Circle((radius, radius), radius, facecolor="none", edgecolor=MOON_DARK, lw=0.8))
-    fig.add_artist(AnnotationBbox(area, (0.90, 0.945), xycoords="figure fraction", frameon=False))
-    fig.text(0.862, 0.945, f"Moon {100 * lit:.0f} % {'↗' if waxing else '↘'}", ha="right", va="center",
-             fontsize=10, color=INK)
-
-
 def _sky_page(night: Night) -> Figure:
     """The sky background through the night, above the Sun, Moon and target."""
     names = {o.id: o.name for o in night.observations}
@@ -810,7 +787,7 @@ def _sky_page(night: Night) -> Figure:
     fig = Figure(figsize=PAGE_SIZE)
     fig.text(0.06, 0.965, f"Night {night.date} — sky background", fontsize=16, weight="bold", color=INK, va="top")
     fig.text(0.06, 0.935, "Measured on the guide images. Times in UT.", fontsize=9, color=INK2, va="top")
-    _draw_moon_phase(fig, start + (end - start) / 2)
+    draw_moon_phase(fig, start + (end - start) / 2, 0.90, 0.945)
     top = fig.add_axes([0.09, 0.53, 0.85, 0.34])
     low = fig.add_axes([0.09, 0.12, 0.85, 0.32])
 

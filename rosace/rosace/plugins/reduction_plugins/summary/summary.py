@@ -71,7 +71,7 @@ DISPLAY_NAME = "Summary"
 
 import logging
 import re
-from datetime import timedelta
+from datetime import timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -88,6 +88,7 @@ from numpy.polynomial import Polynomial
 
 from ....config import CONFIG_PATH, OBSERVATORY, SITE_ELEVATION_M, SITE_LATITUDE_DEG, SITE_LONGITUDE_DEG, SUBPLUGIN_PARAMS
 from ....models import Observation
+from ....moon_phase import draw_moon_phase
 from ....phd2.guide_log import parse_guide_log, settled_frame
 from ....session_log_extractor import read_log_lines
 from ...sequencer_plugins.acquisition_helpers import slit_position, target_coord
@@ -268,7 +269,8 @@ def _placement_item(ctx: SummaryContext) -> tuple[str, bool]:
 
 def _draw_header(figure: Figure, ctx: SummaryContext) -> None:
     """Page 1 header: the title block on the left three quarters (star name,
-    date and program, IDs, final file), and on the right quarter a box of the
+    date and program, IDs, final file) with the Moon's phase at the middle of
+    the exposures, and on the right quarter a box of the
     same height with the quality indicators, one per line."""
     obs, h = ctx.obs, ctx.header
     magnitude = f"Mag. {h['BSS_VMAG']:.2f}  -  " if "BSS_VMAG" in h else ""
@@ -285,6 +287,8 @@ def _draw_header(figure: Figure, ctx: SummaryContext) -> None:
     bottom = y + 0.004
     figure.add_artist(Rectangle((QUALITY_BOX_LEFT, bottom), 0.96 - QUALITY_BOX_LEFT, HEADER_TOP + 0.006 - bottom,
                                 transform=figure.transFigure, fill=False, edgecolor="#1d3c6e", linewidth=1))
+    start, end = (Time(h[key], scale="utc").to_datetime(timezone.utc) for key in ("DATE-OBS", "DATE-END"))
+    draw_moon_phase(figure, start + (end - start) / 2, QUALITY_BOX_LEFT - 0.045, (HEADER_TOP + 0.006 + bottom) / 2)
     items = quality_items(ctx)
     step = (HEADER_TOP + 0.006 - bottom) / len(items)
     for i, (text, measured) in enumerate(items):
